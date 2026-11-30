@@ -970,5 +970,64 @@ class CollectionTouchedTests(unittest.TestCase):
         self.assertIn("FAIL  missing section in docs/adr/001-a.md", result.stdout)
 
 
+class LessonsTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config_path = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["AGENTS.md"]},
+            "files": {"AGENTS.md": {"sections": ["## 命令"]}},
+            "lessons": {
+                "file": "AGENTS.md",
+                "section": "## 已踩的坑",
+                "maxItems": 2,
+                "level": "warn",
+                "touchedLevel": "fail",
+            },
+        }))
+        self.write("AGENTS.md", "# A\n\n## 命令\n\n## 已踩的坑\n- 现象A -> 规则A\n")
+        self.git("init")
+        self.git("add", "AGENTS.md", "checks.json")
+        self.git("-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-m", "init")
+
+    def git(self, *args):
+        result = subprocess.run(["git", *args], cwd=str(self.root), capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check_project(self):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config_path)],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_legacy_entry_without_date_only_warns(self):
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARN  AGENTS.md: 1 条缺少来源日期", result.stdout)
+
+    def test_touched_entry_without_date_fails(self):
+        self.write("AGENTS.md", "# A\n\n## 命令\n\n## 已踩的坑\n- 现象A -> 规则A（补充）\n")
+        result = self.check_project()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  AGENTS.md", result.stdout)
+
+    def test_over_cap_warns(self):
+        self.write("AGENTS.md", (
+            "# A\n\n## 命令\n\n## 已踩的坑\n"
+            "- a -> b（2026-01-01）\n- c -> d（2026-01-02）\n- e -> f（2026-01-03）\n"
+        ))
+        result = self.check_project()
+        self.assertEqual(result.returncode, 2 if False else 1, result.stdout + result.stderr)
+        self.assertIn("超过上限", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -196,5 +196,12 @@
       ],
       "maxLines": 160
     }
+  },
+  "lessons": {
+    "file": "AGENTS.md",
+    "section": "## 已踩的坑",
+    "maxItems": 10,
+    "level": "warn",
+    "touchedLevel": "fail"
   }
 }

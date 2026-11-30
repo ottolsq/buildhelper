@@ -909,6 +909,62 @@ def check_collections(root, settings, report, in_scope, staged_index):
             report.ok("collections: " + pattern)
 
 
+LESSON_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def check_lessons(root, settings, report, in_scope, staged_index):
+    """Lessons in AGENTS.md must carry a source date and stay under the cap."""
+    config = settings.get("lessons") or {}
+    if not isinstance(config, dict):
+        return
+    name = config.get("file", "AGENTS.md")
+    section = config.get("section", "## 已踩的坑")
+    max_items = config.get("maxItems", 10)
+    level = str(config.get("level", "warn")).lower()
+    touched_level = str(config.get("touchedLevel", "fail")).lower()
+    path = root / name
+    if not path.is_file() or not in_scope(name):
+        return
+    if staged_index is not None and name not in staged_index:
+        return
+
+    body = []
+    active = False
+    for line in read_text(path).splitlines():
+        stripped = line.strip()
+        if stripped.startswith("## "):
+            if active:
+                break
+            active = stripped.startswith(section)
+            continue
+        if active:
+            body.append(line)
+    items = [line.strip() for line in body if line.strip().startswith(("- ", "* "))]
+    if not items:
+        return
+
+    try:
+        changed = set(pending_paths(root, staged_index is not None))
+    except ConfigError:
+        changed = set()
+    effective = touched_level if name in changed else level
+
+    problems = []
+    invalid = [item for item in items if not LESSON_DATE_RE.search(item)]
+    if invalid:
+        problems.append("{0} 条缺少来源日期（YYYY-MM-DD）".format(len(invalid)))
+    if isinstance(max_items, int) and max_items > 0 and len(items) > max_items:
+        problems.append("共 {0} 条，超过上限 {1}，先合并或淘汰".format(len(items), max_items))
+    if not problems:
+        report.ok("lessons: {0} ({1} 条)".format(name, len(items)))
+        return
+    message = "{0}: {1}".format(name, "；".join(problems))
+    if effective == "fail":
+        report.fail(message)
+    else:
+        report.warn(message)
+
+
 def run(args):
     root = Path(args.root).expanduser().resolve()
     if not root.is_dir():
@@ -993,6 +1049,7 @@ def run(args):
     check_budget(root, markdown, settings, report)
     check_lifecycle(root, settings, report, args.staged)
     check_collections(root, settings, report, in_scope, index)
+    check_lessons(root, settings, report, in_scope, index)
     check_links(root, markdown, report, unpublished, label, clean_message)
     check_adr(root, ignore_rules if args.published else (), report, tracked=index)
     check_placeholders(root, markdown, settings, args.strict, report)
