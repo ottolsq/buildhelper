@@ -222,6 +222,8 @@ python "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -config "<s
 
 `files` 按文件、`stages` 按阶段浅合并，其余键整键覆盖，只写差异项即可；`extends` 成环以 `2` 退出。`sections` 按标题原文精确匹配，标题带后缀时要写全（如 `## 当前里程碑（M1）`）。如上例，里程碑阶段可直接校验项目原有的 `ROADMAP.md`。已有 `AGENTS.md` 的章节承担同样的职责时，可在 `files` 中覆盖 `sections`，按实际标题填写，保留原文和既有约定。写完先跑一次 `-stage milestone -config docs/checks.json`，核对第一行 `config` 指向项目配置，并检查两个文件的章节结果。
 
+**项目配置必须保住这三段，否则下游相当于没检查**：`lessons`（`AGENTS.md` 经验条目带日期、不超上限）、`collections`（ADR / 阶段记录 / 复盘的结构）、`lifecycle`（文档漂移与规划接续）。做法二选一：`extends` skill 的配置（推荐，新增检查会自动继承），或在新配置里显式复制这三段。确认继承是否生效：用同一 `-root` 分别跑 `-config <项目配置>` 和 skill 默认配置，对比 `lessons` / `collections` 的结果行；项目里没有对应文件或该节时两处都不打印，属正常。
+
 ## 资源
 
 - `references/templates/` — 9 份模板，按阶段门取用：`README.md`、`AGENTS.template.md`（指令模板，防止被误读为当前生效的 `AGENTS.md`）、`goal.md`、`plan.md`、`architecture.md`、`phase.md`、`adr.md`、`test-records.md`、`postmortem.md`
