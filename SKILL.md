@@ -229,6 +229,7 @@ python "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -config "<s
 - `references/templates/` — 9 份模板，按阶段门取用：`README.md`、`AGENTS.template.md`（指令模板，防止被误读为当前生效的 `AGENTS.md`）、`goal.md`、`plan.md`、`architecture.md`、`phase.md`、`adr.md`、`test-records.md`、`postmortem.md`
 - `references/checklist.md` — 交付前逐条勾
 - `references/lifecycle.md` — 事件 → 文档的触发表：什么事件该动哪份文档、文档漂移怎么判定、本期做完之后接什么
+- `references/templates/community/` — 4 份社区文档模板（`CONTRIBUTING`、`SECURITY`、`CODE_OF_CONDUCT`、`SUPPORT`），下游复制到 `.github/`；对应 `-stage community`
 - `references/checks.json` — 唯一规则源：阶段 → 文件集、必填章节、长度上限、凭据规则、替代文档（`alternatives`）
 - `references/checks-stock.json` — 存量项目起点：用 `-config` 直接指向，只放宽长度；不要复制单文件
 - `scripts/check_docs.py` — 必填文件 / 必填章节 / 相对链接 / ADR 编号 / 占位符 / 发布边界 / 凭据

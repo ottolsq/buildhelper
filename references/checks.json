@@ -11,6 +11,12 @@
     ],
     "release": [
       "CHANGELOG.md"
+    ],
+    "community": [
+      ".github/CONTRIBUTING.md",
+      ".github/SECURITY.md",
+      ".github/CODE_OF_CONDUCT.md",
+      ".github/SUPPORT.md"
     ]
   },
   "files": {
@@ -72,6 +78,22 @@
         ]
       ],
       "maxLines": null
+    },
+    ".github/CONTRIBUTING.md": {
+      "sections": ["## 环境准备", "## 提交前自检", "## PR 流程"],
+      "maxLines": 120
+    },
+    ".github/SECURITY.md": {
+      "sections": ["## 支持的版本", "## 报告渠道", "## 响应时限"],
+      "maxLines": 60
+    },
+    ".github/CODE_OF_CONDUCT.md": {
+      "sections": ["## 我们的承诺", "## 不可接受的行为", "## 举报渠道"],
+      "maxLines": 60
+    },
+    ".github/SUPPORT.md": {
+      "sections": ["## 先看这里", "## 提问渠道", "## 响应预期"],
+      "maxLines": 60
     }
   },
   "budgets": {
