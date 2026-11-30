@@ -18,7 +18,7 @@ This repository is itself a skill package, but *where* it goes depends on your a
 Install into the cross-tool location; DSH picks it up directly and most tools can be linked to it:
 
 ```bash
-git clone <repo-url> .agents/skills/project-docs
+git clone https://github.com/ottolsq/buildhelper.git .agents/skills/project-docs
 ```
 
 Tools that only read their own directory: link it (on Windows this needs developer mode or admin rights):
@@ -46,7 +46,7 @@ The repo degrades to templates plus a checklist; `git clone` it anywhere:
 
 ```bash
 git -C <project>/.agents/skills/project-docs pull   # update to latest
-git clone --branch <tag> <repo> ...                 # pin (meaningful once tags exist)
+git clone --branch <tag> https://github.com/ottolsq/buildhelper.git ...                 # pin (meaningful once tags exist)
 ```
 
 ## Repository boundaries

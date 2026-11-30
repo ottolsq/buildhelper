@@ -52,7 +52,7 @@ buildhelper 自己的 `docs/` 是本地维护记录。使用者从安装包内�
 
 里程碑结案前至少要有一次覆盖 DoD 的实际复验；没有证据就写「已实现，待实际验证」，不勾完成、不写结案结论。agent 自测不等于用户验收（2026-11-28 下游试跑）。
 
-**调研到何时结束。** 先读现有入口、用户材料和约束，只查会改变本期选择的未知项。能用证据说明谁遇到什么问题、已有办法哪里不够、还有哪些假设待验证，就可以提出本期方向。若缺口会改变范围或关键选型，说明备选方案的利弊、推荐理由和未验证之处，让用户决定，或提议一个最小实验。其余未知记下何时需要再查。局部修正只需说明复现条件和影响面。
+**调研到何时结束。** 先读现有入口、用户材料和约束，只查会改变本期选择的未知项。能用证据说明谁遇到什么问题、已有办法哪里不够、还有哪些假设待验证，就可以提出本期方向。若缺口会改变范围或关键选型，说明备选方案的利弊、推荐理由和未验证之处，让用户决定，或提议一个最小实验；需要做实验的判据是：缺口无法靠读代码或现有测试判定，且选错要返工一小时以上。其余未知记下何时需要再查。局部修正只需说明复现条件和影响面。
 
 **阶段到何时完成。** 用一次完整使用来命名阶段。例如“说一句话后看到字幕”包含输入和可见结果，采集、识别和显示可以各自验证、分别提交。只细化当前阶段的操作、预期结果、适用反例和提交边界。方向、范围和验收方式确认一次即可执行，范围变化或出现新的关键取舍时再讨论（2026-11-26 协作约定）。
 
@@ -192,6 +192,7 @@ python  "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -stage fou
 
 阶段、章节、长度、文档预算、归属规则都在 `references/checks.json`，要加检查项就改那个文件，不改脚本。
 文档漂移与规划接续也在同文件配置（`lifecycle.drift` / `lifecycle.next`）：改动集合里有代码却没有任何 markdown 改动时按 `drift` 报 WARN 或 FAIL；`docs/plan.md` 的「本期范围」全部完成而「下一个里程碑」为空时按 `next` 处理。阈值语义见 `references/lifecycle.md` 第四、五节。
+多文件文档目录由 `collections` 约束结构：`docs/adr/*.md`、`docs/history/*.md`、`docs/postmortems/*.md` 逐个检查必填章节与长度。存量文件按 `level`（默认 `warn`），本次改动或新增的文件按 `touchedLevel`（默认 `fail`）——**改过就必须合规**，避免“只补一半也算完成”。
 
 ### 项目适配
 
@@ -222,7 +223,7 @@ python "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -config "<s
 
 ## 资源
 
-- `references/templates/` — 9 份模板，按阶段门取用。指令模板使用 `AGENTS.template.md`，防止被误读为当前生效的 `AGENTS.md`
+- `references/templates/` — 9 份模板，按阶段门取用：`README.md`、`AGENTS.template.md`（指令模板，防止被误读为当前生效的 `AGENTS.md`）、`goal.md`、`plan.md`、`architecture.md`、`phase.md`、`adr.md`、`test-records.md`、`postmortem.md`
 - `references/checklist.md` — 交付前逐条勾
 - `references/lifecycle.md` — 事件 → 文档的触发表：什么事件该动哪份文档、文档漂移怎么判定、本期做完之后接什么
 - `references/checks.json` — 唯一规则源：阶段 → 文件集、必填章节、长度上限、凭据规则、替代文档（`alternatives`）

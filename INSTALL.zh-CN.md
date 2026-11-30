@@ -18,7 +18,7 @@
 默认装到跨工具约定的位置，DSH 直接识别，多数工具也能链过去：
 
 ```bash
-git clone <repo-url> .agents/skills/project-docs
+git clone https://github.com/ottolsq/buildhelper.git .agents/skills/project-docs
 ```
 
 只认自己目录的工具，把它链过去即可（Windows 需要开发者模式或管理员权限）：
@@ -46,7 +46,7 @@ ln -s ../../.agents/skills/project-docs .claude/skills/project-docs
 
 ```bash
 git -C <项目>/.agents/skills/project-docs pull   # 更新到最新
-git clone --branch <tag> <repo> ...             # 锁版本（打了 tag 之后才有意义）
+git clone --branch <tag> https://github.com/ottolsq/buildhelper.git ...             # 锁版本（打了 tag 之后才有意义）
 ```
 
 ## 仓库边界
