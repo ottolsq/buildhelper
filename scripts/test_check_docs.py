@@ -741,5 +741,88 @@ class ConfigExtendsTests(unittest.TestCase):
             self.assertIn("resolve from the config file's own directory", result.stderr)
 
 
+
+class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "lifecycle": {"drift": "warn", "next": "fail"},
+        }))
+        self.write(".gitignore", "docs/\n")
+        self.write("README.md", "# Project\n")
+        self.git("init")
+        self.git("add", "README.md", ".gitignore", "checks.json")
+        self.git("-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-m", "init")
+
+    def git(self, *args):
+        result = subprocess.run(["git", *args], cwd=str(self.root), capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check_project(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config), *args],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def write_plan(self, statuses, next_section=""):
+        rows = "\n".join("| 改动{0} | 验证{0} | {1} |".format(i, status) for i, status in enumerate(statuses))
+        self.write("docs/plan.md", (
+            "## 当前里程碑\n\n### 本期范围\n\n"
+            "| 可独立提交的改动 | 如何验证 | 状态 |\n|---|---|---|\n"
+            + rows + "\n\n### 完成定义（DoD）\n\n- 全部通过\n\n"
+            "## 下一个里程碑\n\n" + next_section + "\n"
+        ))
+
+    def test_drift_warns_when_code_changes_without_docs(self):
+        self.write("src/app.py", "print(1)\n")
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARN  documentation drift", result.stdout)
+
+    def test_drift_quiet_when_markdown_also_changes(self):
+        self.write("src/app.py", "print(1)\n")
+        self.write("CHANGELOG.md", "## Added\n")
+        result = self.check_project()
+        self.assertIn("ok    no documentation drift", result.stdout)
+
+    def test_drift_can_be_disabled(self):
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "lifecycle": {"drift": "off", "next": "off"},
+        }))
+        self.write("src/app.py", "print(1)\n")
+        result = self.check_project()
+        self.assertNotIn("documentation drift", result.stdout)
+
+    def test_next_fails_when_all_items_done_and_next_empty(self):
+        self.write_plan(["完成", "完成"])
+        result = self.check_project()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  planning handoff", result.stdout)
+
+    def test_next_passes_when_open_items_remain(self):
+        self.write_plan(["完成", "进行中"])
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok    planning handoff not due", result.stdout)
+
+    def test_next_passes_when_candidates_present(self):
+        self.write_plan(["完成"], next_section="- 候选 A：导出 PDF")
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok    planning handoff present", result.stdout)
+
 if __name__ == "__main__":
     unittest.main()

@@ -191,6 +191,7 @@ python  "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -stage fou
 扫描范围按模式不同：本地模式照常读取必填文件所在的本地文档目录（通常就是被忽略的 `docs/`），其他被忽略路径（归档、生成物、`study/` 这类研究目录）跳过，并打印 `skip  gitignored (not scanned)` 列出排除了哪些；`--published` 只扫会随仓库发布的文件。每次运行都会打印 `config <配置文件>` 和一行 `scan ...`，写明扫了几份、跳过几份，判断「没报警」是真没问题还是没扫到，看这几行。代码围栏里的示例链接和 `<!-- fill -->` 不算真链接、也不算未填占位符。没有 Python 时不要硬跑，按 `references/checklist.md` 人工核对。
 
 阶段、章节、长度、文档预算、归属规则都在 `references/checks.json`，要加检查项就改那个文件，不改脚本。
+文档漂移与规划接续也在同文件配置（`lifecycle.drift` / `lifecycle.next`）：改动集合里有代码却没有任何 markdown 改动时按 `drift` 报 WARN 或 FAIL；`docs/plan.md` 的「本期范围」全部完成而「下一个里程碑」为空时按 `next` 处理。阈值语义见 `references/lifecycle.md` 第四、五节。
 
 ### 项目适配
 
@@ -223,6 +224,7 @@ python "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -config "<s
 
 - `references/templates/` — 9 份模板，按阶段门取用。指令模板使用 `AGENTS.template.md`，防止被误读为当前生效的 `AGENTS.md`
 - `references/checklist.md` — 交付前逐条勾
+- `references/lifecycle.md` — 事件 → 文档的触发表：什么事件该动哪份文档、文档漂移怎么判定、本期做完之后接什么
 - `references/checks.json` — 唯一规则源：阶段 → 文件集、必填章节、长度上限、凭据规则、替代文档（`alternatives`）
 - `references/checks-stock.json` — 存量项目起点：用 `-config` 直接指向，只放宽长度；不要复制单文件
 - `scripts/check_docs.py` — 必填文件 / 必填章节 / 相对链接 / ADR 编号 / 占位符 / 发布边界 / 凭据

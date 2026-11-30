@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 新增文档漂移与规划接续检查：改动集合里有代码却没有任何 markdown 变更时按 `lifecycle.drift` 告警；`docs/plan.md` 的「本期范围」全部完成而「下一个里程碑」为空时按 `lifecycle.next` 失败。阈值与触发时机见 `references/lifecycle.md`，开关在 `references/checks.json` 的 `lifecycle` 段。
+
 - 校验器缺默认文件时会指出项目已有的等价文档（`checks.json` 的 `alternatives`，例如缺 `docs/plan.md` 时报出根 `ROADMAP.md`）。替代提示与 `--inventory` 按当前检查模式筛选候选文档，发布模式以忽略规则为准，暂存模式以 Git 索引为准。
 
 - 项目配置的 `stages` 改为按阶段浅合并，覆盖某一档时不必重复其余阶段清单；`extends` 解析失败的错误信息注明「相对配置文件目录解析」。

@@ -686,6 +686,169 @@ def check_budget(root, markdown, settings, report):
             report.ok("budget ({0}): {1}/{2} file(s)".format(directory, count, limit))
 
 
+DEFAULT_LIFECYCLE = {
+    "codeExtensions": [
+        ".py", ".js", ".jsx", ".ts", ".tsx", ".vue", ".java", ".go", ".rs",
+        ".cs", ".rb", ".php", ".sql", ".sh", ".ps1",
+    ],
+    "doneValues": ["完成", "已完成", "done"],
+    "drift": "warn",
+    "next": "fail",
+}
+
+
+def lifecycle_settings(settings):
+    merged = dict(DEFAULT_LIFECYCLE)
+    raw = settings.get("lifecycle")
+    if isinstance(raw, dict):
+        merged.update(raw)
+    return merged
+
+
+def git_records(top, args, what):
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(top)] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+    except (OSError, ValueError):
+        raise ConfigError("lifecycle checks need git on PATH: " + what)
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise ConfigError("git {0}: {1}".format(what, detail[-1] if detail else result.returncode))
+    return [item.decode("utf-8", "replace").replace("\\", "/") for item in result.stdout.split(b"\0") if item]
+
+
+def pending_paths(root, staged):
+    """本次改动集合：--staged 看索引相对 HEAD，否则看工作树的未提交与未跟踪改动。"""
+    top, prefix = repo_location(root)
+    if staged:
+        raw = git_records(top, ["diff", "--cached", "--name-only", "-z"], "diff --cached failed")
+        paths = raw
+    else:
+        raw = git_records(top, ["status", "--porcelain", "-z", "--untracked-files=all"], "status failed")
+        paths = [item[3:] for item in raw if len(item) > 3]
+    kept = set()
+    for path in paths:
+        if prefix:
+            if not path.startswith(prefix + "/"):
+                continue
+            path = path[len(prefix) + 1:]
+        kept.add(path)
+    return sorted(kept)
+
+
+def subsection_body(text, heading):
+    lines = text.splitlines()
+    body = []
+    active = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("### "):
+            if active:
+                break
+            active = stripped.startswith(heading)
+            continue
+        if active:
+            body.append(line)
+    return body
+
+
+def table_statuses(lines):
+    statuses = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        if all(set(cell) <= set("-: ") for cell in cells if cell):
+            continue
+        if "如何验证" in "".join(cells) or "状态" in cells[-1]:
+            continue
+        if "<!-- fill" in "".join(cells):
+            continue
+        status = cells[-1].strip("`* ")
+        if status:
+            statuses.append(status)
+    return statuses
+
+
+def plan_document(root, settings):
+    candidates = ["docs/plan.md"]
+    candidates += list((settings.get("alternatives") or {}).get("docs/plan.md") or [])
+    for name in candidates:
+        path = root / name
+        if path.is_file():
+            return path, read_text(path)
+    return None, ""
+
+
+def report_by(mode, report, message):
+    if mode == "fail":
+        report.fail(message)
+    else:
+        report.warn(message)
+
+
+def check_lifecycle(root, settings, report, staged):
+    cfg = lifecycle_settings(settings)
+    extensions = tuple(str(item).lower() for item in cfg.get("codeExtensions") or ())
+    done = {str(item).strip().lower() for item in cfg.get("doneValues") or ()}
+
+    drift_mode = str(cfg.get("drift", "warn")).lower()
+    if drift_mode != "off":
+        try:
+            changed = pending_paths(root, staged)
+        except ConfigError as exc:
+            report.ok("lifecycle drift skipped: " + str(exc))
+            changed = None
+        if changed is not None:
+            code = [p for p in changed if p.lower().endswith(extensions)]
+            docs = [p for p in changed if p.lower().endswith(".md")]
+            if code and not docs:
+                report_by(drift_mode, report,
+                          "documentation drift: {0} code file(s) changed without any markdown change ({1})".format(
+                              len(code), ", ".join(code[:3])))
+            else:
+                report.ok("no documentation drift ({0} changed file(s))".format(len(changed)))
+
+    next_mode = str(cfg.get("next", "fail")).lower()
+    if next_mode != "off":
+        path, text = plan_document(root, settings)
+        if path is None:
+            report.ok("planning handoff skipped: no plan document")
+            return
+        statuses = table_statuses(subsection_body(text, "### 本期范围"))
+        if not statuses:
+            report.ok("planning handoff skipped: no scope table")
+            return
+        open_items = [item for item in statuses if item.strip().lower() not in done]
+        if open_items:
+            report.ok("planning handoff not due ({0} item(s) still open)".format(len(open_items)))
+            return
+        remainder = [line for line in text.splitlines() if line.strip().startswith("## 下一个里程碑")]
+        next_body = []
+        if remainder:
+            active = False
+            for line in text.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("## "):
+                    if active:
+                        break
+                    active = stripped.startswith("## 下一个里程碑")
+                    continue
+                if active:
+                    next_body.append(line)
+        filled = [line for line in next_body if line.strip() and "<!-- fill" not in line]
+        if filled:
+            report.ok("planning handoff present")
+        else:
+            report_by(next_mode, report,
+                      "planning handoff: every scope item is done but 下一个里程碑 is empty; "
+                      "propose 1-3 candidate milestones for the user to choose")
+
+
 def run(args):
     root = Path(args.root).expanduser().resolve()
     if not root.is_dir():
@@ -768,6 +931,7 @@ def run(args):
     check_required(root, files, names, settings, report, in_scope)
     check_scopes(root, markdown, settings, report)
     check_budget(root, markdown, settings, report)
+    check_lifecycle(root, settings, report, args.staged)
     check_links(root, markdown, report, unpublished, label, clean_message)
     check_adr(root, ignore_rules if args.published else (), report, tracked=index)
     check_placeholders(root, markdown, settings, args.strict, report)
