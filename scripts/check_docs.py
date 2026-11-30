@@ -356,15 +356,15 @@ def markdown_headings(text):
     return headings
 
 
-def existing_alternatives(root, name, settings):
-    """Documents already on disk that may stand in for a missing default file."""
+def existing_alternatives(root, name, settings, in_scope):
+    """Documents in the current file scope that may stand in for a default file."""
     mapping = settings.get("alternatives") or {}
     if not isinstance(mapping, dict):
         return []
-    return [item for item in mapping.get(name) or [] if (root / item).is_file()]
+    return [item for item in mapping.get(name) or [] if in_scope(item) and (root / item).is_file()]
 
 
-def check_required(root, files, names, settings, report):
+def check_required(root, files, names, settings, report, in_scope):
     if not names:
         report.warn("no files required by this stage")
         return
@@ -373,7 +373,7 @@ def check_required(root, files, names, settings, report):
         path = root / name
         if not path.is_file():
             report.fail("missing file: " + name)
-            found = existing_alternatives(root, name, settings)
+            found = existing_alternatives(root, name, settings, in_scope)
             if found:
                 print("note  {0} is missing; existing {1} may already cover it (reuse it via -config instead of creating a second document)".format(
                     name, ", ".join(found)))
@@ -548,24 +548,18 @@ def check_secrets(root, files, rules, allow_re, strict, report):
     print("note  secret scan: patterns only; git history and untracked files are not scanned; not exhaustive")
 
 
-def alternative_roles(root, settings):
-    """Map an existing stand-in document to the role of the default it may cover.
-
-    Only used when the default file is absent: a project may keep its milestone
-    plan in ``ROADMAP.md`` instead of ``docs/plan.md`` and should see that file
-    classified as ``keep`` rather than ``review``.
-    """
+def alternative_roles(root, settings, in_scope):
+    """Assign stand-ins the role of a default document absent from this scope."""
     roles = {}
     mapping = settings.get("alternatives") or {}
     if not isinstance(mapping, dict):
         return roles
-    for name, candidates in mapping.items():
-        if (root / name).is_file():
+    for name in mapping:
+        if in_scope(name) and (root / name).is_file():
             continue
         role = CORE_ROLES.get(name, "core")
-        for candidate in candidates or []:
-            if (root / candidate).is_file():
-                roles[candidate] = role
+        for candidate in existing_alternatives(root, name, settings, in_scope):
+            roles[candidate] = role
     return roles
 
 
@@ -616,11 +610,11 @@ def classify_document(relative_path, core_names, scopes, stand_in_roles=None):
     return "review", "other", ""
 
 
-def inventory_report(root, markdown, settings, files, index):
+def inventory_report(root, markdown, settings, files, index, in_scope):
     """Print one row per document: what it is, and what would consolidate it."""
     core_names = set(files)
     scopes = settings.get("scopes") or {}
-    stand_in_roles = alternative_roles(root, settings)
+    stand_in_roles = alternative_roles(root, settings, in_scope)
     rows = []
     for path in markdown:
         rel = relative(path, root)
@@ -724,20 +718,20 @@ def run(args):
 
     print("config " + str(config))
 
-    names = all_names
-    scan_ignored_roots = sorted({name.split("/")[0] for name in all_names if "/" in name and is_ignored(name, ignore_rules)})
-    if args.published:
-        skipped = [name for name in all_names if is_ignored(name, ignore_rules)]
-        names = [name for name in all_names if not is_ignored(name, ignore_rules)]
-        scan_ignored_roots = ()
+    def in_scope(name):
+        if index is not None:
+            return name in index
+        return not args.published or not is_ignored(name, ignore_rules)
+
+    names = [name for name in all_names if in_scope(name)]
+    scan_ignored_roots = ()
+    if args.published or args.staged:
+        skipped = [name for name in all_names if name not in names]
         if skipped:
-            print("skip  local-only (not published): " + ", ".join(skipped))
-    elif args.staged:
-        skipped = [name for name in all_names if name not in index]
-        names = [name for name in all_names if name in index]
-        scan_ignored_roots = ()
-        if skipped:
-            print("skip  local-only (not in git index): " + ", ".join(skipped))
+            scope_label = "not published" if args.published else "not in git index"
+            print("skip  local-only ({0}): {1}".format(scope_label, ", ".join(skipped)))
+    else:
+        scan_ignored_roots = sorted({name.split("/")[0] for name in all_names if "/" in name and is_ignored(name, ignore_rules)})
 
     if index is not None:
         # The index decides what ships: tracked-but-ignored files are included,
@@ -770,8 +764,8 @@ def run(args):
 
     report = Report()
     if args.inventory:
-        inventory_report(root, markdown, settings, files, inventory_index)
-    check_required(root, files, names, settings, report)
+        inventory_report(root, markdown, settings, files, inventory_index, in_scope)
+    check_required(root, files, names, settings, report, in_scope)
     check_scopes(root, markdown, settings, report)
     check_budget(root, markdown, settings, report)
     check_links(root, markdown, report, unpublished, label, clean_message)

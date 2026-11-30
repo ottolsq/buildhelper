@@ -95,6 +95,29 @@ class AlternativeTests(unittest.TestCase):
         self.assertEqual(present.returncode, 0, present.stdout + present.stderr)
         self.assertNotIn("note  docs/plan.md is missing", present.stdout)
 
+    def test_published_hint_only_mentions_published_alternatives(self):
+        self.write("ROADMAP.md", "# Roadmap\n")
+        self.write(".gitignore", "ROADMAP.md\n")
+
+        ignored = self.check_project("-stage", "milestone", "--published")
+        self.assertEqual(ignored.returncode, 1, ignored.stdout + ignored.stderr)
+        self.assertIn("FAIL  missing file: docs/plan.md", ignored.stdout)
+        self.assertNotIn("ROADMAP.md", ignored.stdout)
+
+        self.write(".gitignore", "# Roadmap is published\n")
+        visible = self.check_project("-stage", "milestone", "--published")
+        self.assertEqual(visible.returncode, 1, visible.stdout + visible.stderr)
+        self.assertIn("note  docs/plan.md is missing; existing ROADMAP.md", visible.stdout)
+
+    def test_published_inventory_considers_a_local_only_default_absent(self):
+        self.write(".gitignore", "docs/plan.md\n")
+        self.write("ROADMAP.md", "# Roadmap\n")
+        self.write("docs/plan.md", "## Milestone\n")
+
+        result = self.check_project("-stage", "milestone", "--published", "--inventory")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^  keep\s+ROADMAP\.md\s+plan\b")
+
     def test_inventory_keeps_the_stand_in_as_the_plan_home(self):
         self.write("ROADMAP.md", "# Roadmap\n")
 
@@ -333,6 +356,23 @@ class StagedTests(unittest.TestCase):
             [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config), *args],
             capture_output=True, encoding="utf-8",
         )
+
+    def test_staged_hint_only_mentions_indexed_alternatives(self):
+        self.config = BASE_RULES
+        plan = self.write("docs/plan.md", "## 当前里程碑\n")
+        self.git("add", "-f", "docs/plan.md")
+        plan.unlink()
+        self.write("ROADMAP.md", "# Roadmap\n")
+
+        untracked = self.check_project("-stage", "milestone", "--staged")
+        self.assertEqual(untracked.returncode, 1, untracked.stdout + untracked.stderr)
+        self.assertIn("FAIL  missing file: docs/plan.md", untracked.stdout)
+        self.assertNotIn("note  docs/plan.md is missing; existing ROADMAP.md", untracked.stdout)
+
+        self.git("add", "ROADMAP.md")
+        indexed = self.check_project("-stage", "milestone", "--staged")
+        self.assertEqual(indexed.returncode, 1, indexed.stdout + indexed.stderr)
+        self.assertIn("note  docs/plan.md is missing; existing ROADMAP.md", indexed.stdout)
 
     def test_staged_checks_optional_architecture_when_indexed(self):
         self.config = BASE_RULES
