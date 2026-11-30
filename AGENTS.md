@@ -52,6 +52,8 @@ python scripts\test_check_docs.py
 - `git diff --stat` 只统计未暂存改动，暂存后就看不到 → 提交前核对用 `git status --short --branch` + `git diff --cached --stat`（2026-11-28，评审反馈）
 - 回读校验重新猜编码会把 GBK 的 `C2 B7` 当成 UTF-8 → 写入前保存 payload，写后按字节比对（2026-11-28，校验器修复）
 - Python `tempfile` 清理要 chmod，受限沙箱下会抛 PermissionError → 单元测试在非受限环境执行（2026-11-30，本地验证）
+- `--staged` 只切了一部分检查时，“工作区已修好、索引里还是坏的”照样通过 → 内容读取必须共用同一个索引入口，文件枚举也必须来自索引（2026-11-30，复审第 2 轮）
+- `check_links` 只把被检查文件的内容切到索引，链接目标是否仍存在按工作区判断；“索引有、工作区已删”的目标会误报断链，`check_required` 同场景报 `missing file` → 已知边界，动链接检查时一并修（2026-11-30，重构遗留）
 
 ## 文档指针
 
