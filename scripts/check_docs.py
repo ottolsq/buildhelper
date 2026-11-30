@@ -774,6 +774,12 @@ def pending_paths(root, staged):
     return sorted(kept)
 
 
+def heading_matches(stripped, heading):
+    if isinstance(heading, (list, tuple)):
+        return any(stripped.startswith(item) for item in heading)
+    return stripped.startswith(heading)
+
+
 def subsection_body(text, heading):
     lines = text.splitlines()
     body = []
@@ -783,7 +789,7 @@ def subsection_body(text, heading):
         if stripped.startswith("### "):
             if active:
                 break
-            active = stripped.startswith(heading)
+            active = heading_matches(stripped, heading)
             continue
         if active:
             body.append(line)
@@ -855,7 +861,7 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
         if path is None:
             report.ok("planning handoff skipped: no plan document")
             return
-        statuses = table_statuses(subsection_body(text, "### 本期范围"))
+        statuses = table_statuses(subsection_body(text, cfg.get("scopeHeading") or "### 本期范围"))
         if not statuses:
             report.ok("planning handoff skipped: no scope table")
             return
@@ -863,9 +869,10 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
         if open_items:
             report.ok("planning handoff not due ({0} item(s) still open)".format(len(open_items)))
             return
-        remainder = [line for line in text.splitlines() if line.strip().startswith("## 下一个里程碑")]
+        next_heading = cfg.get("nextHeading") or "## 下一个里程碑"
+        remainder = [line for line in text.splitlines() if heading_matches(line.strip(), next_heading)]
         if not remainder:
-            report.ok("planning handoff skipped: no 下一个里程碑 section")
+            report.ok("planning handoff skipped: no next-milestone section")
             return
         next_body = []
         if remainder:
@@ -875,7 +882,7 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
                 if stripped.startswith("## "):
                     if active:
                         break
-                    active = stripped.startswith("## 下一个里程碑")
+                    active = heading_matches(stripped, next_heading)
                     continue
                 if active:
                     next_body.append(line)

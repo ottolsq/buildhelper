@@ -23,7 +23,7 @@
 
 | 条件 | 新文档 | 说明 |
 |---|---|---|
-| 出现第一个外部贡献者或外部 PR | `CONTRIBUTING.md` + issue/PR 模板 | 没有外部贡献者时写它只是负担 |
+| 出现第一个外部贡献者或外部 PR | `CONTRIBUTING.md`（可加 issue/PR 模板） | 只补这一份即可；要整体验收 CONTRIBUTING / SECURITY / CoC / SUPPORT 四份时跑 `-stage community` |
 | 项目处理凭据、用户数据或对外服务 | `SECURITY.md` | 写明报告渠道与响应时限 |
 | 社区规模超出个人协作 | `CODE_OF_CONDUCT.md` | 单人项目不需要 |
 | 首次正式发布 | CHANGELOG 定版 + 语义化版本号 + 安装说明 | 版本号与变更记录同时落地 |

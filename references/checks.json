@@ -102,6 +102,8 @@
   "lifecycle": {
     "drift": "warn",
     "next": "fail",
+    "scopeHeading": ["### 本期范围", "### 交付范围", "### 阶段范围"],
+    "nextHeading": ["## 下一个里程碑", "## 后续工作", "## 后续计划"],
     "codeExtensions": [
       ".py",
       ".js",
