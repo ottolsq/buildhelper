@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 新增 `collections` 检查：`docs/adr/*.md`、`docs/history/*.md`、`docs/postmortems/*.md` 逐个核对必填章节与长度。存量文件按 `level`（默认 `warn`）；本次改动或新增的文件按 `touchedLevel`（默认 `fail`），改过就必须合规。
+
 - 新增文档漂移与规划接续检查：改动集合里有代码却没有任何 markdown 变更时按 `lifecycle.drift` 告警；`docs/plan.md` 的「本期范围」全部完成而「下一个里程碑」为空时按 `lifecycle.next` 失败。阈值与触发时机见 `references/lifecycle.md`，开关在 `references/checks.json` 的 `lifecycle` 段。
 
 - 校验器缺默认文件时会指出项目已有的等价文档（`checks.json` 的 `alternatives`，例如缺 `docs/plan.md` 时报出根 `ROADMAP.md`）。替代提示与 `--inventory` 按当前检查模式筛选候选文档，发布模式以忽略规则为准，暂存模式以 Git 索引为准。

@@ -824,5 +824,151 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ok    planning handoff present", result.stdout)
 
+
+class SectionAliasTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["## 结论"]}},
+        }))
+        self.write("README.md", "# P\n\n## 放行结论\n")
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check_project(self):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config)],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_alias_accepts_any_equivalent_heading(self):
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": [["## 结论", "## 放行结论"]]}},
+        }))
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok    sections: README.md", result.stdout)
+
+    def test_alias_reports_every_candidate(self):
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": [["## 结论", "## 放行结论"]]}},
+        }))
+        self.write("README.md", "# P\n\n## 其他\n")
+        result = self.check_project()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("## 结论 / ## 放行结论", result.stdout)
+
+
+class CollectionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.write("README.md", "# P\n")
+        self.write("docs/adr/001-a.md", "# ADR-001\n\n## 背景\n")
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def config(self, level):
+        return self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "collections": {
+                "docs/adr/*.md": {
+                    "level": level,
+                    "sections": ["## 背景", "## 决策", "## 后果"],
+                },
+            },
+        }))
+
+    def check_project(self):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.root / "checks.json")],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_warn_level_keeps_exit_zero(self):
+        self.config("warn")
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARN  missing section in docs/adr/001-a.md", result.stdout)
+
+    def test_fail_level_blocks(self):
+        self.config("fail")
+        result = self.check_project()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  missing section in docs/adr/001-a.md", result.stdout)
+
+    def test_complete_file_reports_ok(self):
+        self.config("fail")
+        self.write("docs/adr/001-a.md", "# ADR-001\n\n## 背景\n\n## 决策\n\n## 后果\n")
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok    collections: docs/adr/*.md", result.stdout)
+
+class CollectionTouchedTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config_path = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "collections": {
+                "docs/adr/*.md": {
+                    "level": "warn",
+                    "touchedLevel": "fail",
+                    "sections": ["## 背景", "## 决策"],
+                },
+            },
+        }))
+        self.write("README.md", "# P\n")
+        self.write("docs/adr/001-a.md", "# ADR-001\n\n## 背景\n")
+        self.git("init")
+        self.git("add", "README.md", "checks.json", "docs/adr/001-a.md")
+        self.git("-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-m", "init")
+
+    def git(self, *args):
+        result = subprocess.run(["git", *args], cwd=str(self.root), capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check_project(self):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config_path)],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_untouched_legacy_file_only_warns(self):
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARN  missing section in docs/adr/001-a.md", result.stdout)
+
+    def test_touched_file_must_comply(self):
+        self.write("docs/adr/001-a.md", "# ADR-001\n\n## 背景\n\n补充一段。\n")
+        result = self.check_project()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  missing section in docs/adr/001-a.md", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

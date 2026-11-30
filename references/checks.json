@@ -1,41 +1,200 @@
 {
   "placeholderMarker": "<!-- fill",
   "stages": {
-    "founding": ["README.md", "docs/goal.md", "AGENTS.md"],
-    "milestone": ["docs/plan.md"],
-    "release": ["CHANGELOG.md"]
+    "founding": [
+      "README.md",
+      "docs/goal.md",
+      "AGENTS.md"
+    ],
+    "milestone": [
+      "docs/plan.md"
+    ],
+    "release": [
+      "CHANGELOG.md"
+    ]
   },
   "files": {
-    "README.md": { "sections": ["# "], "maxLines": 40 },
-    "docs/goal.md": { "sections": ["## 目标", "## 非目标", "## 成功标准"], "maxLines": 60 },
-    "docs/architecture.md": { "checkIfPresent": true, "sections": ["## 组件", "## 数据流"], "maxLines": 120 },
-    "AGENTS.md": { "sections": ["## 命令", "## 禁止事项", "## 完成定义"], "maxLines": 100 },
-    "docs/plan.md": { "sections": ["## 当前里程碑", "### 完成定义（DoD）", "### 风险"], "maxLines": 80 },
-    "CHANGELOG.md": { "sections": ["## "], "maxLines": null }
+    "README.md": {
+      "sections": [
+        "# "
+      ],
+      "maxLines": 40
+    },
+    "docs/goal.md": {
+      "sections": [
+        "## 目标",
+        "## 非目标",
+        "## 成功标准"
+      ],
+      "maxLines": 60
+    },
+    "docs/architecture.md": {
+      "checkIfPresent": true,
+      "sections": [
+        "## 组件",
+        "## 数据流"
+      ],
+      "maxLines": 120
+    },
+    "AGENTS.md": {
+      "sections": [
+        "## 命令",
+        "## 禁止事项",
+        "## 完成定义"
+      ],
+      "maxLines": 100
+    },
+    "docs/plan.md": {
+      "sections": [
+        "## 当前里程碑",
+        "### 完成定义（DoD）",
+        "### 风险"
+      ],
+      "maxLines": 80
+    },
+    "CHANGELOG.md": {
+      "sections": [
+        "## "
+      ],
+      "maxLines": null
+    },
+    "docs/test-records.md": {
+      "checkIfPresent": true,
+      "sections": [
+        "### 范围",
+        "### 环境",
+        "### 方法与结果",
+        "### 已知缺陷",
+        [
+          "### 本次结论",
+          "### 放行结论",
+          "### 结论"
+        ]
+      ],
+      "maxLines": null
+    }
   },
-  "budgets": { "docs": 8 },
+  "budgets": {
+    "docs": 8
+  },
   "lifecycle": {
     "drift": "warn",
     "next": "fail",
-    "codeExtensions": [".py", ".js", ".jsx", ".ts", ".tsx", ".vue", ".java", ".go", ".rs", ".cs", ".rb", ".php", ".sql", ".sh", ".ps1"],
-    "doneValues": ["完成", "已完成", "done"]
+    "codeExtensions": [
+      ".py",
+      ".js",
+      ".jsx",
+      ".ts",
+      ".tsx",
+      ".vue",
+      ".java",
+      ".go",
+      ".rs",
+      ".cs",
+      ".rb",
+      ".php",
+      ".sql",
+      ".sh",
+      ".ps1"
+    ],
+    "doneValues": [
+      "完成",
+      "已完成",
+      "done"
+    ]
   },
   "alternatives": {
-    "docs/plan.md": ["ROADMAP.md", "docs/roadmap.md", "PLAN.md"]
+    "docs/plan.md": [
+      "ROADMAP.md",
+      "docs/roadmap.md",
+      "PLAN.md"
+    ]
   },
   "scopes": {
-    "api": { "match": ["*_api.md", "api_*.md"], "allow": ["docs/api", "API.md"] },
-    "module": { "match": ["*_module.md"], "allow": ["docs/architecture.md", "docs/modules"] }
+    "api": {
+      "match": [
+        "*_api.md",
+        "api_*.md"
+      ],
+      "allow": [
+        "docs/api",
+        "API.md"
+      ]
+    },
+    "module": {
+      "match": [
+        "*_module.md"
+      ],
+      "allow": [
+        "docs/architecture.md",
+        "docs/modules"
+      ]
+    }
   },
   "secrets": {
     "enabled": true,
     "rules": [
-      { "name": "github-token", "pattern": "gh[pousr]_[A-Za-z0-9]{20,}" },
-      { "name": "aws-access-key", "pattern": "AKIA[0-9A-Z]{16}" },
-      { "name": "private-key", "pattern": "-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----" },
-      { "name": "url-credentials", "pattern": "://[^\\s:/@]+:[^\\s@/]+@" },
-      { "name": "assigned-credential", "pattern": "(?i)(?:api[_-]?key|secret|token|password|passwd)\\s*[:=]\\s*[\"']?([A-Za-z0-9_\\-]{12,})", "valueGroup": 1 }
+      {
+        "name": "github-token",
+        "pattern": "gh[pousr]_[A-Za-z0-9]{20,}"
+      },
+      {
+        "name": "aws-access-key",
+        "pattern": "AKIA[0-9A-Z]{16}"
+      },
+      {
+        "name": "private-key",
+        "pattern": "-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"
+      },
+      {
+        "name": "url-credentials",
+        "pattern": "://[^\\s:/@]+:[^\\s@/]+@"
+      },
+      {
+        "name": "assigned-credential",
+        "pattern": "(?i)(?:api[_-]?key|secret|token|password|passwd)\\s*[:=]\\s*[\"']?([A-Za-z0-9_\\-]{12,})",
+        "valueGroup": 1
+      }
     ],
     "allow": "(?i)x{3,}|\\*{3,}|<[^>]*>|\\$\\{[^}]*\\}|your[_-][A-Za-z0-9_-]*|(?:example|sample|dummy|fake|placeholder|changeme|redacted)[A-Za-z0-9_-]*|\\bnull\\b|\\bnone\\b|\\.{3,}"
+  },
+  "collections": {
+    "docs/adr/*.md": {
+      "level": "warn",
+      "touchedLevel": "fail",
+      "sections": [
+        "## 背景",
+        "## 决策",
+        "## 备选与取舍",
+        "## 后果",
+        "## 复审条件"
+      ],
+      "maxLines": 120
+    },
+    "docs/history/*.md": {
+      "level": "warn",
+      "touchedLevel": "fail",
+      "sections": [
+        "## 达成情况",
+        "## 未完成及原因",
+        "## 反馈与处置",
+        "## 风险与遗留问题",
+        "## 决策沉淀",
+        "## 下阶段输入"
+      ],
+      "maxLines": 200
+    },
+    "docs/postmortems/*.md": {
+      "level": "warn",
+      "touchedLevel": "fail",
+      "sections": [
+        "## 现象",
+        "## 根因",
+        "## 修复与验证",
+        "## 本该拦住它的地方",
+        "## 规则变更"
+      ],
+      "maxLines": 160
+    }
   }
 }

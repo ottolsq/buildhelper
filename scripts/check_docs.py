@@ -364,6 +364,19 @@ def existing_alternatives(root, name, settings, in_scope):
     return [item for item in mapping.get(name) or [] if in_scope(item) and (root / item).is_file()]
 
 
+def section_ok(section, headings):
+    """A required section may be a string or a list of equivalent headings."""
+    if isinstance(section, (list, tuple)):
+        return any(alternative in headings for alternative in section)
+    return section in headings
+
+
+def section_label(section):
+    if isinstance(section, (list, tuple)):
+        return " / ".join(str(item) for item in section)
+    return str(section)
+
+
 def check_required(root, files, names, settings, report, in_scope):
     if not names:
         report.warn("no files required by this stage")
@@ -381,9 +394,9 @@ def check_required(root, files, names, settings, report, in_scope):
         text = read_text(path)
         sections = rule.get("sections") or []
         headings = markdown_headings(text) if sections else set()
-        missing = [section for section in sections if section not in headings]
+        missing = [section for section in sections if not section_ok(section, headings)]
         if missing:
-            report.fail("missing section in {0}: {1}".format(name, ", ".join(missing)))
+            report.fail("missing section in {0}: {1}".format(name, ", ".join(section_label(item) for item in missing)))
         else:
             report.ok("sections: " + name)
 
@@ -849,6 +862,53 @@ def check_lifecycle(root, settings, report, staged):
                       "propose 1-3 candidate milestones for the user to choose")
 
 
+def check_collections(root, settings, report, in_scope, staged_index):
+    """Validate every file matched by a glob pattern (ADRs, phase records, postmortems)."""
+    collections = settings.get("collections") or {}
+    if not isinstance(collections, dict):
+        return
+    try:
+        changed = set(pending_paths(root, staged_index is not None))
+    except ConfigError:
+        changed = set()
+    for pattern, rule in sorted(collections.items()):
+        rule = rule or {}
+        level = str(rule.get("level", "warn")).lower()
+        touched_level = str(rule.get("touchedLevel", "fail")).lower()
+        sections = rule.get("sections") or []
+        limit = rule.get("maxLines")
+        matched = sorted(root.glob(pattern))
+        matched = [path for path in matched if path.is_file()]
+        if not matched:
+            continue
+        problems = 0
+        for path in matched:
+            name = relative(path, root)
+            if not in_scope(name):
+                continue
+            if staged_index is not None and name not in staged_index:
+                continue
+            text = read_text(path)
+            headings = markdown_headings(text)
+            missing = [section for section in sections if not section_ok(section, headings)]
+            if missing:
+                problems += 1
+                message = "missing section in {0}: {1}".format(
+                    name, ", ".join(section_label(item) for item in missing))
+                effective = touched_level if name in changed else level
+                if effective == "fail":
+                    report.fail(message)
+                else:
+                    report.warn(message)
+            if isinstance(limit, int) and limit > 0:
+                lines = len(text.splitlines())
+                if lines > limit:
+                    problems += 1
+                    report.warn("length {0}/{1} lines in {2}".format(lines, limit, name))
+        if not problems:
+            report.ok("collections: " + pattern)
+
+
 def run(args):
     root = Path(args.root).expanduser().resolve()
     if not root.is_dir():
@@ -932,6 +992,7 @@ def run(args):
     check_scopes(root, markdown, settings, report)
     check_budget(root, markdown, settings, report)
     check_lifecycle(root, settings, report, args.staged)
+    check_collections(root, settings, report, in_scope, index)
     check_links(root, markdown, report, unpublished, label, clean_message)
     check_adr(root, ignore_rules if args.published else (), report, tracked=index)
     check_placeholders(root, markdown, settings, args.strict, report)
