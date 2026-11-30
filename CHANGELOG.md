@@ -4,11 +4,11 @@
 
 ## 未发布
 
-- 校验器缺默认文件时会指出项目已有的等价文档（`checks.json` 的 `alternatives`，例如缺 `docs/plan.md` 时报出根 `ROADMAP.md`）；`--inventory` 也把这份替代文档按 `plan` 判为 `keep`，避免为过校验另建第二份计划。
+- 校验器缺默认文件时会指出项目已有的等价文档（`checks.json` 的 `alternatives`，例如缺 `docs/plan.md` 时报出根 `ROADMAP.md`）。替代提示与 `--inventory` 按当前检查模式筛选候选文档，发布模式以忽略规则为准，暂存模式以 Git 索引为准。
 
 - 项目配置的 `stages` 改为按阶段浅合并，覆盖某一档时不必重复其余阶段清单；`extends` 解析失败的错误信息注明「相对配置文件目录解析」。
 
-- 存量项目改为直接用 `-config` 指向 skill 自带的 `references/checks-stock.json`，不再建议复制；复制单文件会因 `extends` 无法解析基础配置而失败，项目自定义规则改为另写配置并 `extends`。
+- 存量项目改为直接用 `-config` 指向 skill 自带的 `references/checks-stock.json`，不再建议复制；复制单文件会因 `extends` 无法解析基础配置而失败，项目自定义规则改为另写配置并 `extends`。示例演示如何在配置中匹配既有 `AGENTS.md` 的标题，保留等效约定。
 
 - `SKILL.md` 中期场景先找已有的计划/路线图：已有计划覆盖本期目标与验收条件时在原处补缺，原文件不在写盘白名单时先说明改动并请用户授权一次。
 
