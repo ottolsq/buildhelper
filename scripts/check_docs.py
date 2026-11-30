@@ -111,6 +111,25 @@ def content_text(root, name, staged_index):
     return data.decode("latin-1", errors="replace")
 
 
+def make_reader(root, index):
+    """Return ``read(name)`` for the version under test.
+
+    ``--staged`` reads ``git show :<path>`` so the index decides what is
+    checked, even when the worktree already differs; otherwise the worktree is
+    read.  Results are cached per path so one document is read once per run.
+    """
+    if index is None:
+        return lambda name: read_text(root / name)
+    cache = {}
+
+    def read(name):
+        if name not in cache:
+            cache[name] = content_text(root, name, index)
+        return cache[name]
+
+    return read
+
+
 def load_config_file(config_path, seen=None):
     """Read a config, merging ``extends`` so a project can override only what differs.
 
@@ -350,6 +369,33 @@ def collect_markdown(root, material_root, ignore_rules, scan_ignored_roots=()):
     return files, skipped
 
 
+def is_markdown(name):
+    """True if the last path component matches ``*.md`` the way ``Path.glob`` does here."""
+    return fnmatch.fnmatch(name.rsplit("/", 1)[-1], "*.md")
+
+
+def collect_indexed_markdown(root, index, material_root):
+    """Return markdown paths from the git index, not from the worktree.
+
+    ``--staged`` must scan what a commit made now would contain, so a file that
+    is indexed but already deleted from the worktree is still checked.
+    """
+    files = []
+    for name in sorted(index):
+        if not is_markdown(name):
+            continue
+        if any(part in SKIP_DIRS for part in name.split("/")):
+            continue
+        path = root / name
+        try:
+            if material_root is not None and material_root in path.resolve().parents:
+                continue
+        except OSError:
+            continue
+        files.append(path)
+    return files
+
+
 def markdown_headings(text):
     headings = set()
     active_fence = ""
@@ -447,12 +493,12 @@ def warn_if_container(root, report):
         )
 
 
-def check_links(root, files, report, unpublished=None, label="ignored path", clean_message="no published file links into ignored paths"):
+def check_links(root, files, report, read, unpublished=None, label="ignored path", clean_message="no published file links into ignored paths"):
     broken = 0
     leaked = 0
     for path in files:
         source_rel = relative(path, root)
-        for target in LINK_RE.findall(mask_fenced(read_text(path))):
+        for target in LINK_RE.findall(mask_fenced(read(source_rel))):
             target = target.strip()
             if not target or SCHEME_RE.match(target):
                 continue
@@ -479,26 +525,46 @@ def check_links(root, files, report, unpublished=None, label="ignored path", cle
         report.ok(clean_message)
 
 
-def check_adr(root, ignore_rules, report, tracked=None):
+def adr_files(root, ignore_rules, tracked=None):
+    """Return ``(relative path, file name)`` for every ADR under docs/adr.
+
+    ``tracked`` is the git index in ``--staged`` mode: the ADR list then comes
+    from the index, so an ADR deleted from the worktree is still checked.
+    """
+    if tracked is not None:
+        found = []
+        for rel in sorted(tracked):
+            parts = rel.split("/")
+            if len(parts) != 3 or parts[0] != "docs" or parts[1] != "adr":
+                continue
+            if not is_markdown(parts[2]) or is_ignored(rel, ignore_rules):
+                continue
+            found.append((rel, parts[2]))
+        return found
     adr_dir = root / "docs" / "adr"
     if not adr_dir.is_dir():
-        return
-    seen = {}
+        return []
+    found = []
     for path in sorted(adr_dir.glob("*.md")):
         rel = path.relative_to(root).as_posix()
-        if tracked is not None and rel not in tracked:
-            continue
         if is_ignored(rel, ignore_rules):
             continue
-        match = ADR_NAME_RE.match(path.name)
+        found.append((rel, path.name))
+    return found
+
+
+def check_adr(root, ignore_rules, report, tracked=None):
+    seen = {}
+    for rel, name in adr_files(root, ignore_rules, tracked=tracked):
+        match = ADR_NAME_RE.match(name)
         if not match:
-            report.warn("adr without number: " + path.name)
+            report.warn("adr without number: " + name)
             continue
         number = int(match.group(1))
         if number in seen:
-            report.fail("duplicate adr number {0}: {1} and {2}".format(number, seen[number], path.name))
+            report.fail("duplicate adr number {0}: {1} and {2}".format(number, seen[number], name))
         else:
-            seen[number] = path.name
+            seen[number] = name
     if not seen:
         return
     highest = max(seen)
@@ -508,16 +574,17 @@ def check_adr(root, ignore_rules, report, tracked=None):
         report.ok("adr numbering contiguous: {0} file(s)".format(len(seen)))
 
 
-def check_placeholders(root, files, settings, strict, report):
+def check_placeholders(root, files, settings, strict, report, read):
     marker = settings.get("placeholderMarker") or "<!-- fill"
     hits = 0
     for path in files:
-        body = INLINE_CODE_RE.sub("", mask_fenced(read_text(path)))
+        source_rel = relative(path, root)
+        body = INLINE_CODE_RE.sub("", mask_fenced(read(source_rel)))
         count = body.count(marker)
         if count <= 0:
             continue
         hits += count
-        message = "unfilled placeholder x{0} in {1}".format(count, relative(path, root))
+        message = "unfilled placeholder x{0} in {1}".format(count, source_rel)
         if strict:
             report.fail(message)
         else:
@@ -561,14 +628,14 @@ def load_secret_rules(settings):
     return rules, allow_re
 
 
-def check_secrets(root, files, rules, allow_re, strict, report):
+def check_secrets(root, files, rules, allow_re, strict, report, read):
     """Report the location and rule name only; never echo the matched value."""
     if not rules:
         return
     hits = 0
     for path in files:
         source_rel = relative(path, root)
-        for number, line in enumerate(read_text(path).splitlines(), 1):
+        for number, line in enumerate(read(source_rel).splitlines(), 1):
             for name, regex, group in rules:
                 for match in regex.finditer(line):
                     value = match.group(group) if group else match.group(0)
@@ -647,7 +714,7 @@ def classify_document(relative_path, core_names, scopes, stand_in_roles=None):
     return "review", "other", ""
 
 
-def inventory_report(root, markdown, settings, files, index, in_scope):
+def inventory_report(root, markdown, settings, files, index, in_scope, read):
     """Print one row per document: what it is, and what would consolidate it."""
     core_names = set(files)
     scopes = settings.get("scopes") or {}
@@ -660,7 +727,7 @@ def inventory_report(root, markdown, settings, files, index, in_scope):
             source = "?"
         else:
             source = "git" if rel in index else "local"
-        rows.append((action, rel, role, len(read_text(path).splitlines()), target, source))
+        rows.append((action, rel, role, len(read(rel).splitlines()), target, source))
     order = {"merge": 0, "archive": 1, "review": 2, "keep": 3}
     rows.sort(key=lambda row: (order.get(row[0], 9), row[1]))
     counts = {}
@@ -914,8 +981,12 @@ def check_collections(root, settings, report, in_scope, staged_index):
         touched_level = str(rule.get("touchedLevel", "fail")).lower()
         sections = rule.get("sections") or []
         limit = rule.get("maxLines")
-        matched = sorted(root.glob(pattern))
-        matched = [path for path in matched if path.is_file()]
+        if staged_index is not None:
+            # The index is the source of truth: a matched file that was deleted
+            # from the worktree must still be validated.
+            matched = [root / name for name in sorted(staged_index) if fnmatch.fnmatch(name, pattern)]
+        else:
+            matched = [path for path in sorted(root.glob(pattern)) if path.is_file()]
         if not matched:
             continue
         problems = 0
@@ -1033,6 +1104,7 @@ def run(args):
     material_root = Path(__file__).resolve().parent.parent / "references"
     ignore_rules = load_gitignore(root)
     index = index_paths(root) if args.staged else None
+    reader = make_reader(root, index)
     for name, rule in files.items():
         if name in all_names or not (rule or {}).get("checkIfPresent"):
             continue
@@ -1066,17 +1138,18 @@ def run(args):
 
     if index is not None:
         # The index decides what ships: tracked-but-ignored files are included,
-        # untracked files are not, whatever .gitignore says.
-        markdown, _ = collect_markdown(root, material_root, (), ())
-        untracked = [relative(path, root) for path in markdown if relative(path, root) not in index]
-        markdown = [path for path in markdown if relative(path, root) in index]
+        # untracked files are not, whatever .gitignore says.  The worktree is
+        # only consulted to report files that the index would not commit.
+        worktree_markdown, _ = collect_markdown(root, material_root, (), ())
+        untracked = [relative(path, root) for path in worktree_markdown if relative(path, root) not in index]
+        markdown = collect_indexed_markdown(root, index, material_root)
         if untracked:
             sample = ", ".join(untracked[:3]) + (", ..." if len(untracked) > 3 else "")
             print("skip  untracked (not in git index): {0} file(s) ({1})".format(len(untracked), sample))
         changed = worktree_changes(root)
         if changed:
             sample = ", ".join(changed[:3]) + (", ..." if len(changed) > 3 else "")
-            print("note  worktree differs from git index for {0} file(s); checked content is the worktree ({1})".format(len(changed), sample))
+            print("note  worktree differs from git index for {0} file(s); checked content is the git index ({1})".format(len(changed), sample))
         unpublished = lambda source, target: target not in index
         label = "unindexed path"
         clean_message = "no published file links into unindexed paths"
@@ -1099,18 +1172,18 @@ def run(args):
             if name not in names:
                 report.fail("missing file (not in git index): " + name)
     if args.inventory:
-        inventory_report(root, markdown, settings, files, inventory_index, in_scope)
+        inventory_report(root, markdown, settings, files, inventory_index, in_scope, reader)
     check_required(root, files, names, settings, report, in_scope, index)
     check_scopes(root, markdown, settings, report)
     check_budget(root, markdown, settings, report)
     check_lifecycle(root, settings, stages, report, args.staged, in_scope, index)
     check_collections(root, settings, report, in_scope, index)
     check_lessons(root, settings, report, in_scope, index)
-    check_links(root, markdown, report, unpublished, label, clean_message)
+    check_links(root, markdown, report, reader, unpublished, label, clean_message)
     check_adr(root, ignore_rules if args.published else (), report, tracked=index)
-    check_placeholders(root, markdown, settings, args.strict, report)
+    check_placeholders(root, markdown, settings, args.strict, report, reader)
     secret_rules, secret_allow = load_secret_rules(settings)
-    check_secrets(root, markdown, secret_rules, secret_allow, args.strict, report)
+    check_secrets(root, markdown, secret_rules, secret_allow, args.strict, report, reader)
     warn_if_container(root, report)
 
     scope = "{0} markdown file(s) scanned".format(len(markdown))

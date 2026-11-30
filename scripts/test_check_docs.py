@@ -1079,5 +1079,64 @@ class StagedScopeTests(unittest.TestCase):
         self.assertIn("missing file (not in git index): .github/SUPPORT.md", result.stdout)
 
 
+class StagedIndexSourceTests(unittest.TestCase):
+    """--staged must scan the index, even when the worktree no longer matches it."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "collections": {
+                "docs/adr/*.md": {"level": "warn", "touchedLevel": "fail", "sections": ["## 背景", "## 决策"]},
+            },
+        }))
+        self.write("README.md", "# Project\n")
+        self.git("init")
+        self.git("add", "README.md", "checks.json")
+        self.git("-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-m", "init")
+
+    def git(self, *args):
+        result = subprocess.run(
+            ["git", *args], cwd=str(self.root), capture_output=True, encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check_project(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config), *args],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_staged_strict_placeholder_uses_index_content(self):
+        self.write("README.md", "# Project\n\n<!-- fill -->\n")
+        self.git("add", "README.md")
+        self.write("README.md", "# Project\n")
+
+        result = self.check_project("--staged", "--strict")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  unfilled placeholder x1 in README.md", result.stdout)
+
+    def test_staged_adr_deleted_from_worktree_is_still_checked(self):
+        adr = self.write("docs/adr/001-a.md", "# ADR-001\n\n## 背景\n")
+        self.git("add", "docs/adr/001-a.md")
+        adr.unlink()
+
+        result = self.check_project("--staged")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  missing section in docs/adr/001-a.md: ## 决策", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
