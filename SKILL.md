@@ -175,10 +175,10 @@ python  "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -stage fou
 | 模式 | 校验对象 | 用在哪 |
 |---|---|---|
 | 本地（默认） | 磁盘上的全部文档，含被忽略的 `docs/` | 写文档时的自检 |
-| `--published` | 只校验会随仓库发布的文件，被忽略的从必填清单剔除 | CI、验收克隆下来的仓库 |
+| `--published` | 只校验会随仓库发布的文件，被忽略的从必填清单剔除；显式 `-stage community` 例外：必检文件不在发布范围即 FAIL | CI、验收克隆下来的仓库 |
 | `--staged` | git 索引：这次提交真正会包含的文件 | 提交前、pre-commit |
 
-`--staged` 读的是索引而不是 `.gitignore`，所以「已跟踪但被忽略」的文件照常校验；未跟踪的文档会报 `skip untracked`，工作区与索引内容不同会报 `note worktree differs`（校验的仍是工作区内容）。它不是仓库或无 git 时以 `2` 退出并说明原因。项目根只是外层仓库的子目录时，先 `git rev-parse --show-toplevel` 确认仓库根：索引属于外层仓库，`--staged` 的结论不一定等于本项目单独入库的范围（2026-11-28 下游试跑）。
+`--staged` 读的是索引而不是 `.gitignore`，所以「已跟踪但被忽略」的文件照常校验；未跟踪的文档会报 `skip untracked`，工作区与索引内容不同会报 `note worktree differs`（**校验的是索引内容**，路径存在性也按索引判断）。它不是仓库或无 git 时以 `2` 退出并说明原因。项目根只是外层仓库的子目录时，先 `git rev-parse --show-toplevel` 确认仓库根：索引属于外层仓库，`--staged` 的结论不一定等于本项目单独入库的范围（2026-11-28 下游试跑）。
 
 `--inventory` 是只读报告：为每份文档标出角色（`entry` / `goal` / `architecture` / `api` / `process` …）、行数、是否入库，以及处置建议 `keep` / `merge` / `archive` / `review` 和目标位置。落在某个归属目录里的文档（例如 `docs/api/`、`docs/modules/`、根 `API.md`）直接算 `keep`，不看文件名是否匹配通配符；`merge` 的目标是该归属的第一个允许位置。它不移动、不删除任何文件。整理场景先跑它，把表格交给用户确认，再按批准的范围动手。
 

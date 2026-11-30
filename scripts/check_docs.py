@@ -24,7 +24,7 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 SKIP_DIRS = {".git", "node_modules", ".dsh", ".agents", ".venv", "dist", "build", "__pycache__"}
 LINK_RE = re.compile(r"\[[^\]]*\]\(\s*<?([^)>\s]+)")
@@ -128,6 +128,13 @@ def make_reader(root, index):
         return cache[name]
 
     return read
+
+
+def file_exists(root, name, index):
+    """Whether ``name`` exists in the version under test: the index in ``--staged`` mode."""
+    if index is not None:
+        return name in index
+    return (root / name).is_file()
 
 
 def load_config_file(config_path, seen=None):
@@ -374,6 +381,31 @@ def is_markdown(name):
     return fnmatch.fnmatch(name.rsplit("/", 1)[-1], "*.md")
 
 
+def glob_matches(relative_path, pattern):
+    """Match a root-relative posix path against a root-relative glob.
+
+    Mirrors ``Path.glob`` on the project root: ``*`` never crosses a ``/``
+    (``docs/adr/*.md`` does not match ``docs/adr/archive/old.md``) and ``**``
+    spans directories.  ``--staged`` needs this because ``fnmatch`` alone would
+    let the collection pattern match nested files the worktree scan never sees.
+    """
+    path_parts = PurePosixPath(relative_path).parts
+    pattern_parts = PurePosixPath(pattern).parts
+
+    def match_from(path_index, part_index):
+        if part_index == len(pattern_parts):
+            return path_index == len(path_parts)
+        part = pattern_parts[part_index]
+        if part == "**":
+            return any(match_from(next_path, part_index + 1)
+                       for next_path in range(path_index, len(path_parts) + 1))
+        if path_index == len(path_parts):
+            return False
+        return fnmatch.fnmatchcase(path_parts[path_index], part) and match_from(path_index + 1, part_index + 1)
+
+    return match_from(0, 0)
+
+
 def collect_indexed_markdown(root, index, material_root):
     """Return markdown paths from the git index, not from the worktree.
 
@@ -426,12 +458,12 @@ def markdown_headings(text):
     return headings
 
 
-def existing_alternatives(root, name, settings, in_scope):
+def existing_alternatives(root, name, settings, in_scope, index=None):
     """Documents in the current file scope that may stand in for a default file."""
     mapping = settings.get("alternatives") or {}
     if not isinstance(mapping, dict):
         return []
-    return [item for item in mapping.get(name) or [] if in_scope(item) and (root / item).is_file()]
+    return [item for item in mapping.get(name) or [] if in_scope(item) and file_exists(root, item, index)]
 
 
 def section_ok(section, headings):
@@ -453,10 +485,9 @@ def check_required(root, files, names, settings, report, in_scope, index):
         return
     for name in names:
         rule = files.get(name) or {}
-        path = root / name
-        if not path.is_file():
+        if not file_exists(root, name, index):
             report.fail("missing file: " + name)
-            found = existing_alternatives(root, name, settings, in_scope)
+            found = existing_alternatives(root, name, settings, in_scope, index)
             if found:
                 print("note  {0} is missing; existing {1} may already cover it (reuse it via -config instead of creating a second document)".format(
                     name, ", ".join(found)))
@@ -493,7 +524,32 @@ def warn_if_container(root, report):
         )
 
 
-def check_links(root, files, report, read, unpublished=None, label="ignored path", clean_message="no published file links into ignored paths"):
+def link_target_exists(candidate, root, index, indexed):
+    """Whether a relative link target exists in the version under test.
+
+    ``--staged`` resolves targets against the git index, like every other
+    existence question in that mode: a target that is indexed but already
+    deleted from the worktree resolves, and a directory counts when the index
+    holds files under it.
+    """
+    if index is None:
+        return candidate.exists()
+    try:
+        relative_path = candidate.resolve().relative_to(root).as_posix()
+    except (ValueError, OSError):
+        # Outside the project root the index cannot answer: keep the disk answer.
+        return candidate.exists()
+    if not relative_path or relative_path == ".":
+        return True
+    if os.path.normcase(relative_path) in indexed:
+        return True
+    prefix = os.path.normcase(relative_path.rstrip("/") + "/")
+    return any(name.startswith(prefix) for name in indexed)
+
+
+def check_links(root, files, report, read, unpublished=None, label="ignored path", clean_message="no published file links into ignored paths", index=None):
+    root = Path(root).resolve()
+    indexed = None if index is None else {os.path.normcase(name) for name in index}
     broken = 0
     leaked = 0
     for path in files:
@@ -508,7 +564,7 @@ def check_links(root, files, report, read, unpublished=None, label="ignored path
             if not clean:
                 continue
             candidate = path.parent / clean
-            if not candidate.exists():
+            if not link_target_exists(candidate, root, index, indexed):
                 broken += 1
                 report.warn("broken link in {0}: {1}".format(source_rel, target))
                 continue
@@ -652,17 +708,17 @@ def check_secrets(root, files, rules, allow_re, strict, report, read):
     print("note  secret scan: patterns only; git history and untracked files are not scanned; not exhaustive")
 
 
-def alternative_roles(root, settings, in_scope):
+def alternative_roles(root, settings, in_scope, index=None):
     """Assign stand-ins the role of a default document absent from this scope."""
     roles = {}
     mapping = settings.get("alternatives") or {}
     if not isinstance(mapping, dict):
         return roles
     for name in mapping:
-        if in_scope(name) and (root / name).is_file():
+        if in_scope(name) and file_exists(root, name, index):
             continue
         role = CORE_ROLES.get(name, "core")
-        for candidate in existing_alternatives(root, name, settings, in_scope):
+        for candidate in existing_alternatives(root, name, settings, in_scope, index):
             roles[candidate] = role
     return roles
 
@@ -714,11 +770,11 @@ def classify_document(relative_path, core_names, scopes, stand_in_roles=None):
     return "review", "other", ""
 
 
-def inventory_report(root, markdown, settings, files, index, in_scope, read):
+def inventory_report(root, markdown, settings, files, index, in_scope, read, scope_index=None):
     """Print one row per document: what it is, and what would consolidate it."""
     core_names = set(files)
     scopes = settings.get("scopes") or {}
-    stand_in_roles = alternative_roles(root, settings, in_scope)
+    stand_in_roles = alternative_roles(root, settings, in_scope, scope_index)
     rows = []
     for path in markdown:
         rel = relative(path, root)
@@ -937,22 +993,20 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
             report.ok("planning handoff not due ({0} item(s) still open)".format(len(open_items)))
             return
         next_heading = cfg.get("nextHeading") or "## 下一个里程碑"
-        remainder = [line for line in text.splitlines() if heading_matches(line.strip(), next_heading)]
-        if not remainder:
-            report.ok("planning handoff skipped: no next-milestone section")
-            return
+        # A missing next-milestone heading is not a reason to skip: every item
+        # is done, so the handoff is due and lifecycle.next decides how loud the
+        # finding is.
         next_body = []
-        if remainder:
-            active = False
-            for line in text.splitlines():
-                stripped = line.strip()
-                if stripped.startswith("## "):
-                    if active:
-                        break
-                    active = heading_matches(stripped, next_heading)
-                    continue
+        active = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("## "):
                 if active:
-                    next_body.append(line)
+                    break
+                active = heading_matches(stripped, next_heading)
+                continue
+            if active:
+                next_body.append(line)
         filled = [
             line for line in next_body
             if line.strip() and "<!-- fill" not in line
@@ -983,8 +1037,10 @@ def check_collections(root, settings, report, in_scope, staged_index):
         limit = rule.get("maxLines")
         if staged_index is not None:
             # The index is the source of truth: a matched file that was deleted
-            # from the worktree must still be validated.
-            matched = [root / name for name in sorted(staged_index) if fnmatch.fnmatch(name, pattern)]
+            # from the worktree must still be validated.  Match the pattern the
+            # same way ``Path.glob`` does in local mode, so ``*`` stays inside
+            # one directory instead of matching recursively.
+            matched = [root / name for name in sorted(staged_index) if glob_matches(name, pattern)]
         else:
             matched = [path for path in sorted(root.glob(pattern)) if path.is_file()]
         if not matched:
@@ -1167,19 +1223,22 @@ def run(args):
         skipped_paths = len(ignored_paths)
 
     report = Report()
-    if args.staged and args.stage == "community":
-        for name in all_names:
+    if args.stage == "community" and (args.staged or args.published):
+        # The community stage exists to publish those four files: when they are
+        # out of the current scope's reach they are missing, not excused.
+        reason = "not in git index" if args.staged else "not published"
+        for name in stages.get(args.stage) or []:
             if name not in names:
-                report.fail("missing file (not in git index): " + name)
+                report.fail("missing file ({0}): {1}".format(reason, name))
     if args.inventory:
-        inventory_report(root, markdown, settings, files, inventory_index, in_scope, reader)
+        inventory_report(root, markdown, settings, files, inventory_index, in_scope, reader, index)
     check_required(root, files, names, settings, report, in_scope, index)
     check_scopes(root, markdown, settings, report)
     check_budget(root, markdown, settings, report)
     check_lifecycle(root, settings, stages, report, args.staged, in_scope, index)
     check_collections(root, settings, report, in_scope, index)
     check_lessons(root, settings, report, in_scope, index)
-    check_links(root, markdown, report, reader, unpublished, label, clean_message)
+    check_links(root, markdown, report, reader, unpublished, label, clean_message, index)
     check_adr(root, ignore_rules if args.published else (), report, tracked=index)
     check_placeholders(root, markdown, settings, args.strict, report, reader)
     secret_rules, secret_allow = load_secret_rules(settings)

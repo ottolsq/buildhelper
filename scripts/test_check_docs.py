@@ -357,22 +357,56 @@ class StagedTests(unittest.TestCase):
             capture_output=True, encoding="utf-8",
         )
 
-    def test_staged_hint_only_mentions_indexed_alternatives(self):
-        self.config = BASE_RULES
-        plan = self.write("docs/plan.md", "## 当前里程碑\n")
-        self.git("add", "-f", "docs/plan.md")
-        plan.unlink()
-        self.write("ROADMAP.md", "# Roadmap\n")
+    def test_staged_checks_required_file_deleted_from_worktree(self):
+        # The index already has a complete README; deleting it from the worktree
+        # is not "missing file" in --staged mode: the index decides existence.
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+        }))
+        (self.root / "README.md").unlink()
 
-        untracked = self.check_project("-stage", "milestone", "--staged")
-        self.assertEqual(untracked.returncode, 1, untracked.stdout + untracked.stderr)
-        self.assertIn("FAIL  missing file: docs/plan.md", untracked.stdout)
-        self.assertNotIn("note  docs/plan.md is missing; existing ROADMAP.md", untracked.stdout)
+        staged = self.check_project("--staged")
+        self.assertEqual(staged.returncode, 0, staged.stdout + staged.stderr)
+        self.assertNotIn("missing file", staged.stdout)
+        self.assertIn("ok    sections: README.md", staged.stdout)
 
-        self.git("add", "ROADMAP.md")
-        indexed = self.check_project("-stage", "milestone", "--staged")
-        self.assertEqual(indexed.returncode, 1, indexed.stdout + indexed.stderr)
-        self.assertIn("note  docs/plan.md is missing; existing ROADMAP.md", indexed.stdout)
+        local = self.check_project()
+        self.assertEqual(local.returncode, 1, local.stdout + local.stderr)
+        self.assertIn("FAIL  missing file: README.md", local.stdout)
+
+    def test_staged_resolves_link_targets_from_the_index(self):
+        # A link target that only exists in the index (already deleted from the
+        # worktree) still ships, so it is not a broken link.
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+        }))
+        self.write("README.md", "# Project\n\n[guide](docs/guide.md)\n[gone](docs/gone.md)\n")
+        self.write("docs/guide.md", "# Guide\n")
+        self.git("add", "README.md")
+        self.git("add", "-f", "docs/guide.md")
+        (self.root / "docs" / "guide.md").unlink()
+
+        result = self.check_project("--staged")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
+        self.assertEqual(warnings, ["WARN  broken link in README.md: docs/gone.md"])
+
+    def test_staged_link_to_unindexed_worktree_file_is_broken(self):
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+        }))
+        self.write("README.md", "# Project\n\n[local](docs/local-only.md)\n")
+        self.write("docs/local-only.md", "# Local\n")
+        self.git("add", "README.md")
+
+        result = self.check_project("--staged")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARN  broken link in README.md: docs/local-only.md", result.stdout)
 
     def test_staged_checks_optional_architecture_when_indexed(self):
         self.config = BASE_RULES
@@ -824,6 +858,31 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ok    planning handoff present", result.stdout)
 
+    def write_plan_without_next_heading(self, statuses):
+        rows = "\n".join("| 改动{0} | 验证{0} | {1} |".format(i, status) for i, status in enumerate(statuses))
+        self.write("docs/plan.md", (
+            "## 当前里程碑\n\n### 本期范围\n\n"
+            "| 可独立提交的改动 | 如何验证 | 状态 |\n|---|---|---|\n"
+            + rows + "\n\n### 完成定义（DoD）\n\n- 全部通过\n"
+        ))
+
+    def test_next_fails_when_heading_is_gone_and_every_item_is_done(self):
+        self.write_plan_without_next_heading(["完成", "完成"])
+        result = self.check_project()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  planning handoff", result.stdout)
+
+    def test_next_warns_when_heading_is_gone_and_mode_is_warn(self):
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "lifecycle": {"drift": "warn", "next": "warn"},
+        }))
+        self.write_plan_without_next_heading(["完成"])
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARN  planning handoff", result.stdout)
+
 
 class SectionAliasTests(unittest.TestCase):
     def setUp(self):
@@ -1136,6 +1195,110 @@ class StagedIndexSourceTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("FAIL  missing section in docs/adr/001-a.md: ## 决策", result.stdout)
+
+
+class CollectionGlobScopeTests(unittest.TestCase):
+    """A collection pattern is anchored like Path.glob: ``*`` stays in one directory."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "collections": {
+                "docs/adr/*.md": {"level": "fail", "sections": ["## 背景", "## 决策"]},
+            },
+        }))
+        self.write("README.md", "# P\n")
+        self.write("docs/adr/001-a.md", "# ADR-001\n\n## 背景\n\n## 决策\n")
+        self.write("docs/adr/archive/old.md", "# Old\n\n## 背景\n")
+        self.write(".gitignore", "docs/\n")
+        self.git("init")
+        self.git("add", "README.md", "checks.json", ".gitignore")
+        self.git("add", "-f", "docs/adr/001-a.md", "docs/adr/archive/old.md")
+
+    def git(self, *args):
+        result = subprocess.run(["git", *args], cwd=str(self.root), capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check_project(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config), *args],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_staged_collection_glob_does_not_match_nested_directories(self):
+        result = self.check_project("--staged")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("missing section in docs/adr/archive/old.md", result.stdout)
+        self.assertIn("ok    collections: docs/adr/*.md", result.stdout)
+
+    def test_local_collection_glob_does_not_match_nested_directories(self):
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("missing section in docs/adr/archive/old.md", result.stdout)
+        self.assertIn("ok    collections: docs/adr/*.md", result.stdout)
+
+
+class CommunityPublishedScopeTests(unittest.TestCase):
+    """The community stage must not silently skip files the published scope hides."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"], "community": [".github/SUPPORT.md"]},
+            "files": {
+                "README.md": {"sections": ["# "]},
+                ".github/SUPPORT.md": {"sections": ["## 提问渠道"]},
+            },
+        }))
+        self.write("README.md", "# P\n")
+        self.write(".github/SUPPORT.md", "## 提问渠道\n")
+        self.write(".gitignore", ".github/\n")
+        self.git("init")
+        self.git("add", "README.md", "checks.json", ".gitignore")
+
+    def git(self, *args):
+        result = subprocess.run(["git", *args], cwd=str(self.root), capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check_project(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config), *args],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_community_stage_reports_files_outside_the_published_scope(self):
+        hidden = self.check_project("-stage", "community", "--published", "--strict")
+        self.assertEqual(hidden.returncode, 1, hidden.stdout + hidden.stderr)
+        self.assertIn("FAIL  missing file (not published): .github/SUPPORT.md", hidden.stdout)
+
+        local = self.check_project("-stage", "community")
+        self.assertEqual(local.returncode, 0, local.stdout + local.stderr)
+        self.assertIn("ok    sections: .github/SUPPORT.md", local.stdout)
+
+        self.write(".gitignore", "# publish everything\n")
+        visible = self.check_project("-stage", "community", "--published", "--strict")
+        self.assertEqual(visible.returncode, 0, visible.stdout + visible.stderr)
+        self.assertIn("ok    sections: .github/SUPPORT.md", visible.stdout)
 
 
 if __name__ == "__main__":
