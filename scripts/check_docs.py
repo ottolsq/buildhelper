@@ -847,7 +847,7 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
                           "documentation drift: {0} code file(s) changed without any markdown change ({1})".format(
                               len(code), ", ".join(code[:3])))
             else:
-                report.ok("no documentation drift ({0} changed file(s))".format(len(changed)))
+                report.ok("markdown changes present ({0} changed file(s)); 请核对对应文档是否已同步".format(len(changed)))
 
     next_mode = str(cfg.get("next", "fail")).lower()
     if next_mode != "off":
@@ -864,6 +864,9 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
             report.ok("planning handoff not due ({0} item(s) still open)".format(len(open_items)))
             return
         remainder = [line for line in text.splitlines() if line.strip().startswith("## 下一个里程碑")]
+        if not remainder:
+            report.ok("planning handoff skipped: no 下一个里程碑 section")
+            return
         next_body = []
         if remainder:
             active = False
@@ -931,12 +934,25 @@ def check_collections(root, settings, report, in_scope, staged_index):
                 lines = len(text.splitlines())
                 if lines > limit:
                     problems += 1
-                    report.warn("length {0}/{1} lines in {2}".format(lines, limit, name))
+                    level_for_length = touched_level if name in changed else level
+                    message = "length {0}/{1} lines in {2}".format(lines, limit, name)
+                    if level_for_length == "fail":
+                        report.fail(message)
+                    else:
+                        report.warn(message)
         if not problems:
             report.ok("collections: " + pattern)
 
 
-LESSON_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+LESSON_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+
+
+def lesson_has_date(text):
+    for match in LESSON_DATE_RE.finditer(text):
+        year, month, day = (int(part) for part in match.groups())
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return True
+    return False
 
 
 def check_lessons(root, settings, report, in_scope, staged_index):
@@ -968,6 +984,8 @@ def check_lessons(root, settings, report, in_scope, staged_index):
             body.append(line)
     items = [line.strip() for line in body if line.strip().startswith(("- ", "* "))]
     if not items:
+        if [line for line in body if line.strip()]:
+            report.warn("{0}: 「已踩的坑」有内容但未识别到条目（只支持 - 或 * 开头）".format(name))
         return
 
     try:
@@ -977,7 +995,7 @@ def check_lessons(root, settings, report, in_scope, staged_index):
     effective = touched_level if name in changed else level
 
     problems = []
-    invalid = [item for item in items if not LESSON_DATE_RE.search(item)]
+    invalid = [item for item in items if not lesson_has_date(item)]
     if invalid:
         problems.append("{0} 条缺少来源日期（YYYY-MM-DD）".format(len(invalid)))
     if isinstance(max_items, int) and max_items > 0 and len(items) > max_items:

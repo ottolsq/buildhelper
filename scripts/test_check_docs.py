@@ -794,7 +794,7 @@ class LifecycleTests(unittest.TestCase):
         self.write("src/app.py", "print(1)\n")
         self.write("CHANGELOG.md", "## Added\n")
         result = self.check_project()
-        self.assertIn("ok    no documentation drift", result.stdout)
+        self.assertIn("ok    markdown changes present", result.stdout)
 
     def test_drift_can_be_disabled(self):
         self.config = self.write("checks.json", json.dumps({
