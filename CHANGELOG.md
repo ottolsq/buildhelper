@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- `--staged` 改为校验**索引里的内容**（`git show :<path>`）；此前读工作区，导致“工作区已修好、索引里还是坏的”这次提交仍能通过。
+- 显式选择 `-stage community` 时，索引中缺这四份文件不再算 local-only 跳过，而是报 `missing file (not in git index)` 失败。
+- 规划接续只看当前检查范围里的主计划：`--published` 不再因本地 `docs/plan.md` 报错；`--staged` 读索引版本。
+- `docs/plan.md`「本期范围」的空状态按未完成处理；「下一个里程碑」只写 `待定` / `TBD` / `待办` / `暂无` 视为未填写。
+
 - 新增 `lessons` 检查：`AGENTS.md` 的「已踩的坑」每条须带来源日期，条数不超过 `maxItems`；改动过该文件时未达标直接失败，存量只告警。模板同步带上该节，下游项目随 skill 一起获得。
 
 - 新增 `collections` 检查：`docs/adr/*.md`、`docs/history/*.md`、`docs/postmortems/*.md` 逐个核对必填章节与长度。存量文件按 `level`（默认 `warn`）；本次改动或新增的文件按 `touchedLevel`（默认 `fail`），改过就必须合规。

@@ -87,6 +87,30 @@ def read_text(path):
     return data.decode("latin-1", errors="replace")
 
 
+def content_text(root, name, staged_index):
+    """Read the version under test: the git index in --staged mode, otherwise the worktree."""
+    if staged_index is None:
+        return read_text(root / name)
+    top, prefix = repo_location(root)
+    relative = prefix + "/" + name if prefix else name
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(top), "show", ":" + relative],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+    except (OSError, ValueError):
+        raise ConfigError("--staged needs git on PATH: show failed")
+    if result.returncode != 0:
+        raise ConfigError("git show failed for " + name)
+    data = result.stdout
+    for encoding in ("utf-8-sig", "gb18030"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("latin-1", errors="replace")
+
+
 def load_config_file(config_path, seen=None):
     """Read a config, merging ``extends`` so a project can override only what differs.
 
@@ -377,7 +401,7 @@ def section_label(section):
     return str(section)
 
 
-def check_required(root, files, names, settings, report, in_scope):
+def check_required(root, files, names, settings, report, in_scope, index):
     if not names:
         report.warn("no files required by this stage")
         return
@@ -391,7 +415,7 @@ def check_required(root, files, names, settings, report, in_scope):
                 print("note  {0} is missing; existing {1} may already cover it (reuse it via -config instead of creating a second document)".format(
                     name, ", ".join(found)))
             continue
-        text = read_text(path)
+        text = content_text(root, name, index)
         sections = rule.get("sections") or []
         headings = markdown_headings(text) if sections else set()
         missing = [section for section in sections if not section_ok(section, headings)]
@@ -782,18 +806,17 @@ def table_statuses(lines):
         if "<!-- fill" in "".join(cells):
             continue
         status = cells[-1].strip("`* ")
-        if status:
-            statuses.append(status)
+        statuses.append(status)
     return statuses
 
 
-def plan_document(root, settings):
+def plan_document(root, settings, in_scope, index):
     candidates = ["docs/plan.md"]
     candidates += list((settings.get("alternatives") or {}).get("docs/plan.md") or [])
     for name in candidates:
         path = root / name
-        if path.is_file():
-            return path, read_text(path)
+        if path.is_file() and in_scope(name):
+            return path, content_text(root, name, index)
     return None, ""
 
 
@@ -804,7 +827,7 @@ def report_by(mode, report, message):
         report.warn(message)
 
 
-def check_lifecycle(root, settings, report, staged):
+def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
     cfg = lifecycle_settings(settings)
     extensions = tuple(str(item).lower() for item in cfg.get("codeExtensions") or ())
     done = {str(item).strip().lower() for item in cfg.get("doneValues") or ()}
@@ -828,7 +851,7 @@ def check_lifecycle(root, settings, report, staged):
 
     next_mode = str(cfg.get("next", "fail")).lower()
     if next_mode != "off":
-        path, text = plan_document(root, settings)
+        path, text = plan_document(root, settings, in_scope, index)
         if path is None:
             report.ok("planning handoff skipped: no plan document")
             return
@@ -853,7 +876,11 @@ def check_lifecycle(root, settings, report, staged):
                     continue
                 if active:
                     next_body.append(line)
-        filled = [line for line in next_body if line.strip() and "<!-- fill" not in line]
+        filled = [
+            line for line in next_body
+            if line.strip() and "<!-- fill" not in line
+            and line.strip().strip("-* ").strip() not in ("待定", "TBD", "待办", "暂无")
+        ]
         if filled:
             report.ok("planning handoff present")
         else:
@@ -888,7 +915,7 @@ def check_collections(root, settings, report, in_scope, staged_index):
                 continue
             if staged_index is not None and name not in staged_index:
                 continue
-            text = read_text(path)
+            text = content_text(root, name, staged_index)
             headings = markdown_headings(text)
             missing = [section for section in sections if not section_ok(section, headings)]
             if missing:
@@ -930,7 +957,7 @@ def check_lessons(root, settings, report, in_scope, staged_index):
 
     body = []
     active = False
-    for line in read_text(path).splitlines():
+    for line in content_text(root, name, staged_index).splitlines():
         stripped = line.strip()
         if stripped.startswith("## "):
             if active:
@@ -1042,12 +1069,16 @@ def run(args):
         skipped_paths = len(ignored_paths)
 
     report = Report()
+    if args.staged and args.stage == "community":
+        for name in all_names:
+            if name not in names:
+                report.fail("missing file (not in git index): " + name)
     if args.inventory:
         inventory_report(root, markdown, settings, files, inventory_index, in_scope)
-    check_required(root, files, names, settings, report, in_scope)
+    check_required(root, files, names, settings, report, in_scope, index)
     check_scopes(root, markdown, settings, report)
     check_budget(root, markdown, settings, report)
-    check_lifecycle(root, settings, report, args.staged)
+    check_lifecycle(root, settings, stages, report, args.staged, in_scope, index)
     check_collections(root, settings, report, in_scope, index)
     check_lessons(root, settings, report, in_scope, index)
     check_links(root, markdown, report, unpublished, label, clean_message)

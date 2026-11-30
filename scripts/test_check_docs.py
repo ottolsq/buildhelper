@@ -1029,5 +1029,55 @@ class LessonsTests(unittest.TestCase):
         self.assertIn("超过上限", result.stdout)
 
 
+class StagedScopeTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config_path = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"], "community": [".github/SUPPORT.md"]},
+            "files": {
+                "README.md": {"sections": ["# "]},
+                ".github/SUPPORT.md": {"sections": ["## 提问渠道"]},
+            },
+            "collections": {"docs/adr/*.md": {"level": "fail", "sections": ["## 背景", "## 决策"]}},
+        }))
+        self.write("README.md", "# P\n")
+        self.write("docs/adr/001-a.md", "# ADR-001\n\n## 背景\n")
+        self.git("init")
+        self.git("add", "README.md", "checks.json", "docs/adr/001-a.md")
+        self.git("-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-m", "init")
+
+    def git(self, *args):
+        result = subprocess.run(["git", *args], cwd=str(self.root), capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check_project(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config_path), *args],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_staged_checks_index_content_not_worktree(self):
+        self.write("docs/adr/001-a.md", "# ADR-001\n\n补充。\n")
+        self.git("add", "docs/adr/001-a.md")
+        self.write("docs/adr/001-a.md", "# ADR-001\n\n## 背景\n\n## 决策\n")
+        result = self.check_project("--staged")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  missing section in docs/adr/001-a.md", result.stdout)
+
+    def test_community_stage_fails_when_file_missing_from_index(self):
+        result = self.check_project("-stage", "community", "--staged")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("missing file (not in git index): .github/SUPPORT.md", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
