@@ -45,6 +45,14 @@ python scripts\test_check_docs.py
 - 新增检查项时同时给正例（应 0 FAIL）和反例（应非 0）
 - 文档与实现不一致时先改文档
 
+## 已踩的坑
+
+> 每条一行：现象 → 规则（YYYY-MM-DD，来源）。上限 10 条，超了先合并或淘汰；连续 10 个任务没再触发就删。
+
+- `git diff --stat` 只统计未暂存改动，暂存后就看不到 → 提交前核对用 `git status --short --branch` + `git diff --cached --stat`（2026-11-28，评审反馈）
+- 回读校验重新猜编码会把 GBK 的 `C2 B7` 当成 UTF-8 → 写入前保存 payload，写后按字节比对（2026-11-28，校验器修复）
+- Python `tempfile` 清理要 chmod，受限沙箱下会抛 PermissionError → 单元测试在非受限环境执行（2026-11-30，本地验证）
+
 ## 文档指针
 
 - 目标与范围：`docs/goal.md`（仅本地）

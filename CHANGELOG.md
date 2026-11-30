@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 新增 `lessons` 检查：`AGENTS.md` 的「已踩的坑」每条须带来源日期，条数不超过 `maxItems`；改动过该文件时未达标直接失败，存量只告警。模板同步带上该节，下游项目随 skill 一起获得。
+
 - 新增 `collections` 检查：`docs/adr/*.md`、`docs/history/*.md`、`docs/postmortems/*.md` 逐个核对必填章节与长度。存量文件按 `level`（默认 `warn`）；本次改动或新增的文件按 `touchedLevel`（默认 `fail`），改过就必须合规。
 
 - 新增文档漂移与规划接续检查：改动集合里有代码却没有任何 markdown 变更时按 `lifecycle.drift` 告警；`docs/plan.md` 的「本期范围」全部完成而「下一个里程碑」为空时按 `lifecycle.next` 失败。阈值与触发时机见 `references/lifecycle.md`，开关在 `references/checks.json` 的 `lifecycle` 段。

@@ -193,6 +193,7 @@ python  "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -stage fou
 阶段、章节、长度、文档预算、归属规则都在 `references/checks.json`，要加检查项就改那个文件，不改脚本。
 文档漂移与规划接续也在同文件配置（`lifecycle.drift` / `lifecycle.next`）：改动集合里有代码却没有任何 markdown 改动时按 `drift` 报 WARN 或 FAIL；`docs/plan.md` 的「本期范围」全部完成而「下一个里程碑」为空时按 `next` 处理。阈值语义见 `references/lifecycle.md` 第四、五节。
 多文件文档目录由 `collections` 约束结构：`docs/adr/*.md`、`docs/history/*.md`、`docs/postmortems/*.md` 逐个检查必填章节与长度。存量文件按 `level`（默认 `warn`），本次改动或新增的文件按 `touchedLevel`（默认 `fail`）——**改过就必须合规**，避免“只补一半也算完成”。
+`AGENTS.md` 的「已踩的坑」由 `lessons` 检查：每条须带来源日期（`YYYY-MM-DD`），条数不超过 `maxItems`（默认 10）。超限时先合并或淘汰，而不是继续堆叠；改动过该文件时未达标直接失败。
 
 ### 项目适配
 
