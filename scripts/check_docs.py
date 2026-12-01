@@ -930,11 +930,12 @@ def subsection_body(text, heading):
     below the matched level stay part of the body.
     """
     lines = text.splitlines()
+    probes = mask_fenced(text).splitlines()
     body = []
     active = False
     level = 0
-    for line in lines:
-        stripped = line.strip()
+    for line, probe in zip(lines, probes):
+        stripped = probe.strip()
         current = heading_level(stripped)
         if current:
             if active and current <= level:

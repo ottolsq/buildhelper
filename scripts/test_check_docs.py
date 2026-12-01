@@ -852,6 +852,16 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ok    planning handoff not due", result.stdout)
 
+    def test_fenced_heading_does_not_end_the_scope_section(self):
+        self.write("docs/plan.md", (
+            "## 当前里程碑\n\n```text\n## Example output\n```\n\n"
+            "### 本期范围\n\n| 改动 | 验证 | 状态 |\n|---|---|---|\n| a | b | 完成 |\n\n"
+            "### 完成定义（DoD）\n\n- 全部通过\n"
+        ))
+        result = self.check_project()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  planning handoff", result.stdout)
+
     def test_next_passes_when_candidates_present(self):
         self.write_plan(["完成"], next_section="- 候选 A：导出 PDF")
         result = self.check_project()
