@@ -883,6 +883,20 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("WARN  planning handoff", result.stdout)
 
+    def test_next_ignores_tables_under_a_higher_level_heading(self):
+        # 本期范围 ends at the next same-or-higher heading.  A pending row in a
+        # later ## section must not excuse the missing handoff.
+        self.write("docs/plan.md", (
+            "## 当前里程碑\n\n### 本期范围\n\n"
+            "| 可独立提交的改动 | 如何验证 | 状态 |\n|---|---|---|\n"
+            "| 改动0 | 验证0 | 完成 |\n\n"
+            "## 附录\n\n| 名字 | 说明 | 状态 |\n|---|---|---|\n"
+            "| 后续 | 待排 | 进行中 |\n"
+        ))
+        result = self.check_project()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  planning handoff", result.stdout)
+
 
 class SectionAliasTests(unittest.TestCase):
     def setUp(self):
@@ -1196,6 +1210,63 @@ class StagedIndexSourceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("FAIL  missing section in docs/adr/001-a.md: ## 决策", result.stdout)
 
+    def test_staged_plan_and_lessons_keep_index_findings_when_worktree_files_vanish(self):
+        # The planning handoff and the lessons check both decided "file exists"
+        # from the worktree while reading content from the index.  Deleting the
+        # worktree copies must leave both findings untouched.
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "lifecycle": {"drift": "warn", "next": "fail"},
+            "lessons": {
+                "file": "AGENTS.md",
+                "section": "## 已踩的坑",
+                "maxItems": 10,
+                "level": "warn",
+                "touchedLevel": "fail",
+            },
+        }))
+        self.write("AGENTS.md", "# A\n\n## 已踩的坑\n- 现象A -> 规则A（补充）\n")
+        self.write("docs/plan.md", (
+            "## 当前里程碑\n\n### 本期范围\n\n"
+            "| 可独立提交的改动 | 如何验证 | 状态 |\n|---|---|---|\n"
+            "| 改动0 | 验证0 | 完成 |\n\n"
+            "### 完成定义（DoD）\n\n- 全部通过\n"
+        ))
+        self.git("add", "checks.json", "AGENTS.md", "docs/plan.md")
+
+        present = self.check_project("--staged", "--strict")
+        self.assertEqual(present.returncode, 1, present.stdout + present.stderr)
+        self.assertIn("FAIL  planning handoff", present.stdout)
+        self.assertIn("FAIL  AGENTS.md", present.stdout)
+
+        (self.root / "AGENTS.md").unlink()
+        (self.root / "docs" / "plan.md").unlink()
+        absent = self.check_project("--staged", "--strict")
+
+        self.assertEqual(absent.returncode, 1, absent.stdout + absent.stderr)
+        self.assertIn("FAIL  planning handoff", absent.stdout)
+        self.assertIn("FAIL  AGENTS.md", absent.stdout)
+        self.assertEqual(
+            [line for line in present.stdout.splitlines() if line.startswith("FAIL")],
+            [line for line in absent.stdout.splitlines() if line.startswith("FAIL")],
+        )
+
+    def test_staged_link_to_a_directory_with_indexed_files_is_published(self):
+        # Existence and "was it shipped" must share one index query: a link to
+        # docs/history/ whose files are staged is neither broken nor unindexed.
+        self.write("README.md", "# Project\n\n[历史](docs/history/)\n")
+        self.write("docs/history/001-note.md", "# Note\n")
+        self.git("add", "README.md")
+        self.git("add", "-f", "docs/history/001-note.md")
+
+        result = self.check_project("--staged")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("WARN", result.stdout)
+        self.assertIn("ok    relative links resolve", result.stdout)
+        self.assertIn("ok    no published file links into unindexed paths", result.stdout)
+
 
 class CollectionGlobScopeTests(unittest.TestCase):
     """A collection pattern is anchored like Path.glob: ``*`` stays in one directory."""
@@ -1247,6 +1318,34 @@ class CollectionGlobScopeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("missing section in docs/adr/archive/old.md", result.stdout)
         self.assertIn("ok    collections: docs/adr/*.md", result.stdout)
+
+    def test_staged_and_local_collection_glob_agree_on_name_case(self):
+        # Path.glob compares names the way os.path.normcase does per platform;
+        # the staged matcher used case-sensitive fnmatchcase, so sample.MD was
+        # silently skipped in --staged mode but flagged in local mode.
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "collections": {
+                "docs/history/*.md": {
+                    "level": "warn",
+                    "touchedLevel": "fail",
+                    "sections": ["## 达成情况"],
+                },
+            },
+        }))
+        self.write("docs/history/sample.MD", "# sample\n")
+        self.git("add", "-f", "docs/history/sample.MD")
+
+        local = self.check_project()
+        staged = self.check_project("--staged")
+
+        problem = "missing section in docs/history/sample.MD"
+        self.assertEqual(local.returncode, staged.returncode, local.stdout + staged.stdout)
+        self.assertEqual(problem in local.stdout, problem in staged.stdout)
+        if sys.platform.startswith("win"):
+            self.assertEqual(local.returncode, 1, local.stdout + local.stderr)
+            self.assertIn(problem, local.stdout)
 
 
 class CommunityPublishedScopeTests(unittest.TestCase):

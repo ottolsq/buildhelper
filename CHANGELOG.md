@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- `--staged` 下 `plan_document` 与 `check_lessons` 改用 `file_exists()` 判断存在：此前删掉工作区文件即可让规划接续与经验条目检查静默跳过（索引里仍是坏的，却 exit 0）。
+- 「本期范围」解析遇到同级或更高层级标题即停止，后续章节里的表格不再被算作本期条目。
+- `collections` 的通配匹配统一按平台大小写语义（Windows 不敏感、POSIX 敏感），`sample.MD` 在两种模式下结论一致。
+- 链接目标与入库范围判断共用同一套索引查询，目录按 `name/` 前缀匹配；指向“含已暂存文件的目录”不再误报 `links to unindexed path`。
+
 - `--staged` 的路径存在性与链接目标判定也改为以索引为准：此前只切了内容，索引里完整的 README 会被误报 `missing file`，只在索引里的链接目标会被误报断链。
 - `collections` 的暂存分支改用与 `Path.glob` 相同的分段通配语义，`docs/adr/archive/old.md` 不再被误当作 `docs/adr/*.md`。
 - `-stage community --published` 现在会对未发布的社区必检文件报 `missing file (not published)`；该检查只覆盖本阶段自己的四份文件，不牵连本地过程文档。

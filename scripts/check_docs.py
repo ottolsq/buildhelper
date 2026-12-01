@@ -386,8 +386,9 @@ def glob_matches(relative_path, pattern):
 
     Mirrors ``Path.glob`` on the project root: ``*`` never crosses a ``/``
     (``docs/adr/*.md`` does not match ``docs/adr/archive/old.md``) and ``**``
-    spans directories.  ``--staged`` needs this because ``fnmatch`` alone would
-    let the collection pattern match nested files the worktree scan never sees.
+    spans directories.  Name comparison goes through ``os.path.normcase`` like
+    ``Path.glob`` does per platform, so ``sample.MD`` matches ``*.md`` on
+    Windows in ``--staged`` mode exactly as the worktree scan does.
     """
     path_parts = PurePosixPath(relative_path).parts
     pattern_parts = PurePosixPath(pattern).parts
@@ -401,7 +402,8 @@ def glob_matches(relative_path, pattern):
                        for next_path in range(path_index, len(path_parts) + 1))
         if path_index == len(path_parts):
             return False
-        return fnmatch.fnmatchcase(path_parts[path_index], part) and match_from(path_index + 1, part_index + 1)
+        name = os.path.normcase(path_parts[path_index])
+        return fnmatch.fnmatchcase(name, os.path.normcase(part)) and match_from(path_index + 1, part_index + 1)
 
     return match_from(0, 0)
 
@@ -524,6 +526,21 @@ def warn_if_container(root, report):
         )
 
 
+def index_has_path(indexed, relative_path):
+    """Whether the index holds ``relative_path``; ``indexed`` is normcase-d.
+
+    The single query shared by "does this link target exist" and "was this
+    target shipped": a directory counts when the index holds files under it,
+    so a link to a staged directory is neither broken nor unindexed.
+    """
+    name = os.path.normcase(relative_path.rstrip("/").replace("/", os.sep))
+    if not name or name == ".":
+        return True
+    if name in indexed:
+        return True
+    return any(item.startswith(name + os.sep) for item in indexed)
+
+
 def link_target_exists(candidate, root, index, indexed):
     """Whether a relative link target exists in the version under test.
 
@@ -539,17 +556,13 @@ def link_target_exists(candidate, root, index, indexed):
     except (ValueError, OSError):
         # Outside the project root the index cannot answer: keep the disk answer.
         return candidate.exists()
-    if not relative_path or relative_path == ".":
-        return True
-    if os.path.normcase(relative_path) in indexed:
-        return True
-    prefix = os.path.normcase(relative_path.rstrip("/") + "/")
-    return any(name.startswith(prefix) for name in indexed)
+    return index_has_path(indexed, relative_path)
 
 
-def check_links(root, files, report, read, unpublished=None, label="ignored path", clean_message="no published file links into ignored paths", index=None):
+def check_links(root, files, report, read, unpublished=None, label="ignored path", clean_message="no published file links into ignored paths", index=None, indexed=None):
     root = Path(root).resolve()
-    indexed = None if index is None else {os.path.normcase(name) for name in index}
+    if indexed is None and index is not None:
+        indexed = {os.path.normcase(name) for name in index}
     broken = 0
     leaked = 0
     for path in files:
@@ -903,16 +916,32 @@ def heading_matches(stripped, heading):
     return stripped.startswith(heading)
 
 
+def heading_level(stripped):
+    match = HEADING_RE.match(stripped)
+    return len(match.group(1)) if match else 0
+
+
 def subsection_body(text, heading):
+    """Return the body under ``heading``, up to the next same-or-higher heading.
+
+    A ``##`` section that follows ``### 本期范围`` is a different section: the old
+    stop-at-``###`` rule let its tables leak into the scope table, so a pending
+    row elsewhere in the plan silently excused a missing handoff.  Headings
+    below the matched level stay part of the body.
+    """
     lines = text.splitlines()
     body = []
     active = False
+    level = 0
     for line in lines:
         stripped = line.strip()
-        if stripped.startswith("### "):
-            if active:
+        current = heading_level(stripped)
+        if current:
+            if active and current <= level:
                 break
-            active = heading_matches(stripped, heading)
+            if not active and heading_matches(stripped, heading):
+                active = True
+                level = current
             continue
         if active:
             body.append(line)
@@ -940,12 +969,17 @@ def table_statuses(lines):
 
 
 def plan_document(root, settings, in_scope, index):
+    """Return the plan document under test: the index in ``--staged`` mode.
+
+    Existence must come from the same version as the content, otherwise a plan
+    deleted from the worktree but still staged silently skips the next-milestone
+    handoff.
+    """
     candidates = ["docs/plan.md"]
     candidates += list((settings.get("alternatives") or {}).get("docs/plan.md") or [])
     for name in candidates:
-        path = root / name
-        if path.is_file() and in_scope(name):
-            return path, content_text(root, name, index)
+        if file_exists(root, name, index) and in_scope(name):
+            return root / name, content_text(root, name, index)
     return None, ""
 
 
@@ -1099,10 +1133,9 @@ def check_lessons(root, settings, report, in_scope, staged_index):
     max_items = config.get("maxItems", 10)
     level = str(config.get("level", "warn")).lower()
     touched_level = str(config.get("touchedLevel", "fail")).lower()
-    path = root / name
-    if not path.is_file() or not in_scope(name):
-        return
-    if staged_index is not None and name not in staged_index:
+    # Same source as the content: a lessons file deleted from the worktree but
+    # still staged must keep its findings.
+    if not file_exists(root, name, staged_index) or not in_scope(name):
         return
 
     body = []
@@ -1192,6 +1225,7 @@ def run(args):
     else:
         scan_ignored_roots = sorted({name.split("/")[0] for name in all_names if "/" in name and is_ignored(name, ignore_rules)})
 
+    indexed = None
     if index is not None:
         # The index decides what ships: tracked-but-ignored files are included,
         # untracked files are not, whatever .gitignore says.  The worktree is
@@ -1206,7 +1240,8 @@ def run(args):
         if changed:
             sample = ", ".join(changed[:3]) + (", ..." if len(changed) > 3 else "")
             print("note  worktree differs from git index for {0} file(s); checked content is the git index ({1})".format(len(changed), sample))
-        unpublished = lambda source, target: target not in index
+        indexed = {os.path.normcase(name) for name in index}
+        unpublished = lambda source, target: not index_has_path(indexed, target)
         label = "unindexed path"
         clean_message = "no published file links into unindexed paths"
         skipped_paths = len(untracked)
@@ -1238,7 +1273,7 @@ def run(args):
     check_lifecycle(root, settings, stages, report, args.staged, in_scope, index)
     check_collections(root, settings, report, in_scope, index)
     check_lessons(root, settings, report, in_scope, index)
-    check_links(root, markdown, report, reader, unpublished, label, clean_message, index)
+    check_links(root, markdown, report, reader, unpublished, label, clean_message, index, indexed)
     check_adr(root, ignore_rules if args.published else (), report, tracked=index)
     check_placeholders(root, markdown, settings, args.strict, report, reader)
     secret_rules, secret_allow = load_secret_rules(settings)
