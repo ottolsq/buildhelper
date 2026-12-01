@@ -1004,6 +1004,10 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
             report.ok("lifecycle drift skipped: " + str(exc))
             changed = None
         if changed is not None:
+            if not changed:
+                report.ok("no pending changes to compare")
+                changed = None
+        if changed is not None:
             code = [p for p in changed if p.lower().endswith(extensions)]
             docs = [p for p in changed if p.lower().endswith(".md")]
             if code and not docs:

@@ -818,6 +818,12 @@ class LifecycleTests(unittest.TestCase):
             "## 下一个里程碑\n\n" + next_section + "\n"
         ))
 
+    def test_clean_worktree_reports_no_pending_changes(self):
+        result = self.check_project()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok    no pending changes to compare", result.stdout)
+        self.assertNotIn("markdown changes present", result.stdout)
+
     def test_drift_warns_when_code_changes_without_docs(self):
         self.write("src/app.py", "print(1)\n")
         result = self.check_project()
