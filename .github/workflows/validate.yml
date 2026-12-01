@@ -7,6 +7,11 @@ on:
 jobs:
   docs:
     runs-on: ${{ matrix.os }}
+    # Windows Python writes to the log pipe as cp1252 by default; captured
+    # validator output contains Chinese, so printing it crashed the step with
+    # UnicodeEncodeError. Force UTF-8 for every Python step on every runner.
+    env:
+      PYTHONIOENCODING: utf-8
     strategy:
       fail-fast: false
       matrix:
@@ -21,9 +26,9 @@ jobs:
             python: '3.12'
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
 
