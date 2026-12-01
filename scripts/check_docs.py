@@ -1023,7 +1023,10 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
         if path is None:
             report.ok("planning handoff skipped: no plan document")
             return
-        statuses = table_statuses(subsection_body(text, cfg.get("scopeHeading") or "### 本期范围"))
+        # Parse the masked copy everywhere: example tables and sample milestones
+        # inside fenced blocks are illustrations, not real scope rows or plans.
+        parsed = mask_fenced(text)
+        statuses = table_statuses(subsection_body(parsed, cfg.get("scopeHeading") or "### 本期范围"))
         if not statuses:
             report.ok("planning handoff skipped: no scope table")
             return
@@ -1037,7 +1040,7 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
         # finding is.
         next_body = []
         active = False
-        for line in text.splitlines():
+        for line in parsed.splitlines():
             stripped = line.strip()
             if stripped.startswith("## "):
                 if active:
