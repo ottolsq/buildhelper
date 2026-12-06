@@ -6,6 +6,8 @@
 
 - 配置未知键不再静默：`checks.json` 的未知固定字段默认 WARN、`--strict` 升为 FAIL；诊断给出键路径、所在配置文件与建议拼写。`extends` 链按层校验，动态键（阶段名、文件名、glob）不误报；类型错误以 `2` 退出并给出一行 `error:`。
 
+- 检查没跑不再显示 `ok`：生命周期漂移与规划接续改为 `skip` 行并标类别（`expected-exclusion` / `unverified` / `unavailable`）；无 git 时文案不再误写 `--staged`。退出码不变。
+
 - CI 修复 Windows 断言步骤：job 级设 `PYTHONIOENCODING: utf-8`，避免打印含中文的校验输出时因 cp1252 报 `UnicodeEncodeError`；`actions/checkout`、`actions/setup-python` 升到 node24 版本（v7），消除 Node.js 20 弃用告警。
 
 - 规划接续改为**全程在遮蔽围栏后的文本上解析**：示例表格里的 `pending` 行不再被算作本期未完成，代码块里的示例里程碑也不再被当成已有接续。

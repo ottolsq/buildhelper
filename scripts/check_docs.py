@@ -64,6 +64,7 @@ class Report:
     def __init__(self):
         self.failures = 0
         self.warnings = 0
+        self.skips = 0
 
     def fail(self, message):
         print("FAIL  " + message)
@@ -72,6 +73,11 @@ class Report:
     def warn(self, message):
         print("WARN  " + message)
         self.warnings += 1
+
+    def skip(self, subject, category, reason):
+        """A check that did not run, or could not decide, is not a pass."""
+        print("skip  {0} ({1}): {2}".format(subject, category, reason))
+        self.skips += 1
 
     def ok(self, message):
         print("ok    " + message)
@@ -1178,6 +1184,15 @@ def table_statuses(lines):
     return statuses
 
 
+def plan_candidates(settings):
+    """Every file that may be the plan home: the default plus configured alternatives."""
+    candidates = ["docs/plan.md"]
+    mapping = settings.get("alternatives") or {}
+    if isinstance(mapping, dict):
+        candidates += list(mapping.get("docs/plan.md") or [])
+    return candidates
+
+
 def plan_document(root, settings, in_scope, index):
     """Return the plan document under test: the index in ``--staged`` mode.
 
@@ -1185,8 +1200,7 @@ def plan_document(root, settings, in_scope, index):
     deleted from the worktree but still staged silently skips the next-milestone
     handoff.
     """
-    candidates = ["docs/plan.md"]
-    candidates += list((settings.get("alternatives") or {}).get("docs/plan.md") or [])
+    candidates = plan_candidates(settings)
     for name in candidates:
         if file_exists(root, name, index) and in_scope(name):
             return root / name, content_text(root, name, index)
@@ -1200,7 +1214,7 @@ def report_by(mode, report, message):
         report.warn(message)
 
 
-def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
+def check_lifecycle(root, settings, stages, report, staged, in_scope, index, stage):
     cfg = lifecycle_settings(settings)
     extensions = tuple(str(item).lower() for item in cfg.get("codeExtensions") or ())
     done = {str(item).strip().lower() for item in cfg.get("doneValues") or ()}
@@ -1210,7 +1224,11 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
         try:
             changed = pending_paths(root, staged)
         except ConfigError as exc:
-            report.ok("lifecycle drift skipped: " + str(exc))
+            detail = str(exc)
+            for prefix in ("--staged ", "lifecycle checks "):
+                if detail.startswith(prefix):
+                    detail = detail[len(prefix):]
+            report.skip("lifecycle drift", "unavailable", "check not run; " + detail)
             changed = None
         if changed is not None:
             if not changed:
@@ -1230,14 +1248,26 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index):
     if next_mode != "off":
         path, text = plan_document(root, settings, in_scope, index)
         if path is None:
-            report.ok("planning handoff skipped: no plan document")
+            candidates = plan_candidates(settings)
+            present = [name for name in candidates if file_exists(root, name, index)]
+            required = required_files(stages, stage)
+            if present:
+                report.skip("planning handoff", "expected-exclusion",
+                            "plan document outside the current scope (--published/--staged)")
+            elif any(name in required for name in candidates):
+                report.skip("planning handoff", "unverified",
+                            "plan document missing at this stage; required-file check reports the gap")
+            else:
+                report.skip("planning handoff", "expected-exclusion",
+                            "no plan document in this stage")
             return
         # Parse the masked copy everywhere: example tables and sample milestones
         # inside fenced blocks are illustrations, not real scope rows or plans.
         parsed = mask_fenced(text)
         statuses = table_statuses(subsection_body(parsed, cfg.get("scopeHeading") or "### 本期范围"))
         if not statuses:
-            report.ok("planning handoff skipped: no scope table")
+            report.skip("planning handoff", "unverified",
+                        "plan has no scope table; cannot determine whether the handoff is due")
             return
         open_items = [item for item in statuses if item.strip().lower() not in done]
         if open_items:
@@ -1488,7 +1518,7 @@ def run(args):
     check_required(root, files, names, settings, report, in_scope, index)
     check_scopes(root, markdown, settings, report)
     check_budget(root, markdown, settings, report)
-    check_lifecycle(root, settings, stages, report, args.staged, in_scope, index)
+    check_lifecycle(root, settings, stages, report, args.staged, in_scope, index, args.stage)
     check_collections(root, settings, report, in_scope, index)
     check_lessons(root, settings, report, in_scope, index)
     check_links(root, markdown, report, reader, unpublished, label, clean_message, index, indexed)

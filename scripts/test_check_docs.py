@@ -1056,6 +1056,84 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn("FAIL  planning handoff", result.stdout)
 
 
+class LifecycleSkipTests(unittest.TestCase):
+    """A check that did not run (or could not decide) is skip(<category>), not ok."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.write("README.md", "# Project\n")
+        self.config = self.write("checks.json", json.dumps({
+            "stages": {"founding": ["README.md"], "milestone": ["docs/plan.md"]},
+            "files": {
+                "README.md": {"sections": []},
+                "docs/plan.md": {"sections": []},
+            },
+        }))
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def check(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config), *args],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_missing_plan_at_founding_is_an_expected_exclusion(self):
+        result = self.check()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("skip  planning handoff (expected-exclusion): no plan document in this stage", result.stdout)
+        self.assertNotIn("ok    planning handoff skipped", result.stdout)
+
+    def test_non_git_directory_reports_drift_as_unavailable(self):
+        result = self.check()
+
+        self.assertIn("skip  lifecycle drift (unavailable)", result.stdout)
+        self.assertIn("check not run", result.stdout)
+        self.assertNotIn("ok    lifecycle drift skipped", result.stdout)
+
+    def test_plan_without_scope_table_is_unverified(self):
+        self.write("docs/plan.md", "# Plan\n")
+
+        result = self.check("-stage", "milestone")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("skip  planning handoff (unverified): plan has no scope table", result.stdout)
+        self.assertNotIn("ok    planning handoff skipped", result.stdout)
+
+    def test_confirmed_not_due_stays_ok(self):
+        self.write("docs/plan.md", "# Plan\n\n### 本期范围\n\n| 事项 | 验收 | 状态 |\n|---|---|---|\n| a | 能看到 | 进行中 |\n")
+
+        result = self.check("-stage", "milestone")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok    planning handoff not due (1 item(s) still open)", result.stdout)
+        self.assertNotIn("skip  planning handoff", result.stdout)
+
+    def test_missing_plan_at_milestone_fails_required_and_marks_unverified(self):
+        result = self.check("-stage", "milestone")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  missing file: docs/plan.md", result.stdout)
+        self.assertIn("skip  planning handoff (unverified): plan document missing at this stage", result.stdout)
+
+    def test_published_plan_outside_scope_is_expected_exclusion(self):
+        self.write("docs/plan.md", "# Plan\n")
+        self.write(".gitignore", "docs/\n")
+
+        result = self.check("-stage", "milestone", "--published")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("skip  local-only (not published): docs/plan.md", result.stdout)
+        self.assertIn("skip  planning handoff (expected-exclusion): plan document outside the current scope", result.stdout)
+
+
 class SectionAliasTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

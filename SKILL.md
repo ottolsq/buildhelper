@@ -189,7 +189,7 @@ python  "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -stage fou
 
 退出码约定：`0` 通过、`1` 有 FAIL、`2` 用法或配置错误（`-root` 不存在、`checks.json` 缺失或语法坏、阶段名不认识、`--published` 与 `--staged` 同时给）。脚本不打印 traceback，错误一律一行 `error: ...`。文档按 UTF-8 → GB18030 依次尝试解码，UTF-8 BOM、CRLF、GBK 都能正确匹配章节。
 
-扫描范围按模式不同：本地模式照常读取必填文件所在的本地文档目录（通常就是被忽略的 `docs/`），其他被忽略路径（归档、生成物、`study/` 这类研究目录）跳过，并打印 `skip  gitignored (not scanned)` 列出排除了哪些；`--published` 只扫会随仓库发布的文件。每次运行都会打印 `config <配置文件>` 和一行 `scan ...`，写明扫了几份、跳过几份，判断「没报警」是真没问题还是没扫到，看这几行。**判定一次检查是否真的生效**：`config` 行确认用的哪份配置，`scan` 行确认扫到几份；带 `skip` 或被跳过的子检查，即使同段输出里有 `ok`，也不能算通过。代码围栏里的示例链接和 `<!-- fill -->` 不算真链接、也不算未填占位符。没有 Python 时不要硬跑，按 `references/checklist.md` 人工核对。
+扫描范围按模式不同：本地模式照常读取必填文件所在的本地文档目录（通常就是被忽略的 `docs/`），其他被忽略路径（归档、生成物、`study/` 这类研究目录）跳过，并打印 `skip  gitignored (not scanned)` 列出排除了哪些；`--published` 只扫会随仓库发布的文件。每次运行都会打印 `config <配置文件>` 和一行 `scan ...`，写明扫了几份、跳过几份，判断「没报警」是真没问题还是没扫到，看这几行。**判定一次检查是否真的生效**：`config` 行确认用的哪份配置，`scan` 行确认扫到几份；带 `skip` 的检查即使同段输出里有 `ok` 也不能算通过；`skip` 会标类别：`expected-exclusion`（模式/阶段预期排除，不算失败）、`unverified`（无法判定）、`unavailable`（该跑没跑），后两类不得当成通过。代码围栏里的示例链接和 `<!-- fill -->` 不算真链接、也不算未填占位符。没有 Python 时不要硬跑，按 `references/checklist.md` 人工核对。
 
 阶段、章节、长度、文档预算、归属规则都在 `references/checks.json`，要加检查项就改那个文件，不改脚本。
 文档漂移与规划接续也在同文件配置（`lifecycle.drift` / `lifecycle.next`）：改动集合里有代码却没有任何 markdown 改动时按 `drift` 报 WARN 或 FAIL；`docs/plan.md` 的「本期范围」全部完成而「下一个里程碑」为空时按 `next` 处理。阈值语义见 `references/lifecycle.md` 第四、五节。
