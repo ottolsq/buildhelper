@@ -776,6 +776,145 @@ class ConfigExtendsTests(unittest.TestCase):
 
 
 
+class ConfigDiagnosticsTests(unittest.TestCase):
+    """Unknown config keys warn (or fail under --strict); types are checked per layer."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.write("README.md", "# Project\n")
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def write_config(self, name, payload):
+        return self.write(name, json.dumps(payload))
+
+    def minimal(self, **overrides):
+        payload = {
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+        }
+        payload.update(overrides)
+        return payload
+
+    def check(self, config_path, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(config_path), *args],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_unknown_key_warns_and_names_key_file_and_suggestion(self):
+        config = self.write_config("checks.json", self.minimal(files={
+            "README.md": {"sections": ["# "], "maxLine": 1},
+        }))
+
+        result = self.check(config)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARN  unknown config key: files.README.md.maxLine", result.stdout)
+        self.assertIn(str(config), result.stdout)
+        self.assertIn("did you mean maxLines?", result.stdout)
+
+    def test_unknown_key_fails_under_strict(self):
+        config = self.write_config("checks.json", self.minimal(files={
+            "README.md": {"sections": ["# "], "maxLine": 1},
+        }))
+
+        result = self.check(config, "-strict")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  unknown config key: files.README.md.maxLine", result.stdout)
+
+    def test_unknown_key_in_extended_layer_names_that_layer(self):
+        base = self.write_config("base.json", self.minimal())
+        child = self.write_config("child.json", {
+            "extends": "base.json",
+            "files": {"README.md": {"sections": ["# "], "maxLine": 1}},
+        })
+
+        result = self.check(child)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("unknown config key: files.README.md.maxLine", result.stdout)
+        self.assertIn(str(child), result.stdout)
+
+    def test_dynamic_keys_are_not_reported_as_unknown(self):
+        self.write("CUSTOM.md", "# Custom\n")
+        config = self.write_config("checks.json", {
+            "stages": {"prototype": ["CUSTOM.md"]},
+            "files": {"CUSTOM.md": {"sections": ["# "]}},
+            "alternatives": {"CUSTOM.md": ["LEGACY.md"]},
+            "scopes": {"custom": {"match": ["*_custom.md"], "allow": ["docs/custom"]}},
+            "collections": {"notes/*.md": {"level": "warn", "touchedLevel": "fail", "sections": ["## Note"], "maxLines": 10}},
+            "budgets": {"notes": 3},
+            "secrets": {"enabled": False, "rules": [{"name": "x", "pattern": "y", "valueGroup": 1}], "allow": "(?:x)"},
+            "lifecycle": {"drift": "off", "next": "off"},
+            "lessons": {"file": "AGENTS.md", "section": "## 已踩的坑", "maxItems": 10},
+            "skill": {"maxSkillBytes": 20000, "descriptionMaxChars": 500},
+            "_note": "ignored",
+        })
+
+        result = self.check(config, "-stage", "prototype")
+
+        self.assertNotIn("unknown config key", result.stdout)
+
+    def test_underscore_keys_are_comments(self):
+        config = self.write_config("checks.json", self.minimal(
+            _note="top-level comment",
+            files={"README.md": {"sections": ["# "], "_comment": "rule comment"}},
+        ))
+
+        result = self.check(config)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("unknown config key", result.stdout)
+
+    def test_legacy_required_files_config_still_loads(self):
+        config = self.write_config("checks.json", {"requiredFiles": {"README.md": ["# "]}})
+
+        result = self.check(config)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("unknown config key", result.stdout)
+
+    def test_nested_equivalent_headings_are_valid_sections(self):
+        config = self.write_config("checks.json", self.minimal(files={
+            "README.md": {"sections": ["# ", ["## A", "## B"]]},
+        }))
+        self.write("README.md", "# Project\n\n## B\n")
+
+        result = self.check(config)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_wrong_types_are_config_errors_not_tracebacks(self):
+        cases = [
+            (self.minimal(stages=[]), "stages must be a JSON object"),
+            (self.minimal(stages={"founding": "README.md"}), "stages.founding must be an array of strings"),
+            (self.minimal(files={"README.md": {"sections": "# "}}), "files.README.md.sections must be an array of section names"),
+            (self.minimal(files={"README.md": ["# "]}), "files.README.md must be a JSON object"),
+            (self.minimal(files={"README.md": {"sections": ["# "], "maxLines": "5"}}), "files.README.md.maxLines must be a non-negative integer or null"),
+            (self.minimal(lifecycle=[]), "lifecycle must be a JSON object"),
+            (self.minimal(budgets={"docs": "8"}), "budgets.docs must be a non-negative integer"),
+            (self.minimal(collections={"docs/*.md": {"level": 1}}), "collections.docs/*.md.level must be a string"),
+            (self.minimal(lessons={"maxItems": "10"}), "lessons.maxItems must be a non-negative integer"),
+            (self.minimal(skill={"maxSkillBytes": "20000"}), "skill.maxSkillBytes must be a non-negative integer"),
+        ]
+        for payload, expected in cases:
+            with self.subTest(expected=expected):
+                config = self.write_config("checks.json", payload)
+                result = self.check(config)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("error:", result.stderr)
+                self.assertIn(expected, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+
 class LifecycleTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

@@ -185,7 +185,7 @@ python  "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -stage fou
 
 缺默认文件时，校验器会在当前模式的文件范围内查 `alternatives`（默认来自 `references/checks.json`）。例如缺 `docs/plan.md` 时，可能提示已有 `ROADMAP.md`，`--inventory` 会把候选路线图标为 `keep`、角色为 `plan`。发布模式只考虑未被忽略的候选文件，暂存模式只考虑 Git 索引中的候选文件。先读候选文档，核对它是否覆盖本期计划，再决定在哪里补缺。
 
-凭据扫描是**规则匹配，不是保证**：只匹配常见 Token、云访问密钥、私钥头、带口令的 URL、`password=` 之类的赋值，命中时只输出 `文件:行号` 和规则名，绝不回显原文；`<your-token>`、`xxx`、`example` 这类占位符放行。它不查 Git 历史、不扫被忽略的文件，也不承诺能识别全部秘密——真实凭据不要写进文档，改用环境变量。默认报 WARN，`--strict` 升为 FAIL。
+凭据扫描是**规则匹配，不是保证**：只匹配常见 Token、云访问密钥、私钥头、带口令的 URL、`password=` 之类的赋值，命中时只输出 `文件:行号` 和规则名，绝不回显原文；`<your-token>`、`xxx`、`example` 这类占位符放行。它不查 Git 历史、不扫被忽略的文件，也不承诺能识别全部秘密——真实凭据不要写进文档，改用环境变量。默认报 WARN，`--strict` 升为 FAIL。配置文件的未知固定字段同样默认 WARN、`--strict` 升为 FAIL；`extends` 链按层校验，诊断给键路径与所在文件；类型错误以 `2` 退出并给出一行 `error:`。
 
 退出码约定：`0` 通过、`1` 有 FAIL、`2` 用法或配置错误（`-root` 不存在、`checks.json` 缺失或语法坏、阶段名不认识、`--published` 与 `--staged` 同时给）。脚本不打印 traceback，错误一律一行 `error: ...`。文档按 UTF-8 → GB18030 依次尝试解码，UTF-8 BOM、CRLF、GBK 都能正确匹配章节。
 

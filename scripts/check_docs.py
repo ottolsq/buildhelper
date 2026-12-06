@@ -18,6 +18,7 @@ Runs on Windows, macOS and Linux with the Python 3.8+ standard library only.
 """
 
 import argparse
+import difflib
 import fnmatch
 import json
 import os
@@ -137,12 +138,25 @@ def file_exists(root, name, index):
     return (root / name).is_file()
 
 
-def load_config_file(config_path, seen=None):
-    """Read a config, merging ``extends`` so a project can override only what differs.
+KNOWN_TOP_LEVEL = {
+    "placeholderMarker", "extends", "requiredFiles", "stages", "files",
+    "budgets", "lifecycle", "alternatives", "scopes", "secrets",
+    "collections", "lessons", "skill",
+}
+KNOWN_FILE_RULE = {"sections", "maxLines", "checkIfPresent"}
+KNOWN_LIFECYCLE = {"drift", "next", "scopeHeading", "nextHeading", "codeExtensions", "doneValues"}
+KNOWN_SECRETS = {"enabled", "rules", "allow"}
+KNOWN_SCOPE_RULE = {"match", "allow"}
+KNOWN_COLLECTION_RULE = {"level", "touchedLevel", "sections", "maxLines"}
+KNOWN_LESSONS = {"file", "section", "maxItems", "level", "touchedLevel"}
+KNOWN_SKILL = {"maxSkillBytes", "descriptionMaxChars"}
 
-    ``files`` entries merge per file and ``stages`` per stage, so a project can
-    replace one required file without repeating the rest of the stage list.
-    Other keys replace the inherited value.
+
+def layer_configs(config_path, seen=None):
+    """Return every raw config layer, base first, without merging.
+
+    Validation runs per layer so a diagnostic can name the file that actually
+    contains a key; merging first would lose that provenance.
     """
     path = Path(config_path).resolve()
     seen = set(seen or ())
@@ -155,33 +169,228 @@ def load_config_file(config_path, seen=None):
         raise ConfigError("invalid JSON in {0}: {1}".format(path, exc))
     if not isinstance(settings, dict):
         raise ConfigError("config must be a JSON object: " + str(path))
-
+    layers = []
     base = settings.get("extends")
-    if not base:
-        return settings
-    base_path = (path.parent / base).resolve()
-    if not base_path.is_file():
-        raise ConfigError(
-            "config extends missing file: {0} (from {1}); extends paths resolve from the config file's own directory".format(
-                base_path, path))
-    parent = load_config_file(base_path, seen)
-    merged = dict(parent)
-    for key, value in settings.items():
-        if key != "extends":
-            merged[key] = value
-    base_files = dict(parent.get("files") or {})
-    for name, rule in (settings.get("files") or {}).items():
-        combined = dict(base_files.get(name) or {})
-        combined.update(rule or {})
-        base_files[name] = combined
-    if "files" in settings:
-        merged["files"] = base_files
-    base_stages = dict(parent.get("stages") or {})
-    for stage, required in (settings.get("stages") or {}).items():
-        base_stages[stage] = required
-    if "stages" in settings:
-        merged["stages"] = base_stages
-    return merged
+    if base:
+        base_path = (path.parent / str(base)).resolve()
+        if not base_path.is_file():
+            raise ConfigError(
+                "config extends missing file: {0} (from {1}); extends paths resolve from the config file's own directory".format(
+                    base_path, path))
+        layers.extend(layer_configs(base_path, seen))
+    layers.append((path, settings))
+    return layers
+
+
+def load_config_file(config_path, seen=None):
+    """Read a config, merging ``extends`` so a project can override only what differs.
+
+    ``files`` entries merge per file and ``stages`` per stage, so a project can
+    replace one required file without repeating the rest of the stage list.
+    Other keys replace the inherited value.
+    """
+    settings = {}
+    for path, layer in layer_configs(config_path, seen):
+        merged = dict(settings)
+        for key, value in layer.items():
+            if key != "extends":
+                merged[key] = value
+        parent_files = settings.get("files")
+        base_files = dict(parent_files) if isinstance(parent_files, dict) else {}
+        for name, rule in (layer.get("files") or {}).items() if isinstance(layer.get("files"), dict) else ():
+            combined = dict(base_files.get(name) or {})
+            combined.update(rule or {})
+            base_files[name] = combined
+        if "files" in layer:
+            merged["files"] = base_files
+        parent_stages = settings.get("stages")
+        base_stages = dict(parent_stages) if isinstance(parent_stages, dict) else {}
+        for stage, required in (layer.get("stages") or {}).items() if isinstance(layer.get("stages"), dict) else ():
+            base_stages[stage] = required
+        if "stages" in layer:
+            merged["stages"] = base_stages
+        settings = merged
+    return settings
+
+
+def _is_non_negative_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_non_negative_int_or_none(value):
+    return value is None or _is_non_negative_int(value)
+
+
+def _is_str_list(value):
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_str_or_str_list(value):
+    return isinstance(value, str) or _is_str_list(value)
+
+
+def _is_sections(value):
+    """Required sections: a list whose items are a heading or equivalent headings."""
+    if not isinstance(value, list):
+        return False
+    for item in value:
+        if isinstance(item, str):
+            continue
+        if isinstance(item, list) and all(isinstance(alternative, str) for alternative in item):
+            continue
+        return False
+    return True
+
+
+def _config_error(path, key_path, expected):
+    raise ConfigError("{0}: {1} must be {2}".format(path, key_path, expected))
+
+
+def _config_object(value, path, key_path):
+    if not isinstance(value, dict):
+        _config_error(path, key_path, "a JSON object")
+    return value
+
+
+def _config_str_list(value, path, key_path):
+    if not _is_str_list(value):
+        _config_error(path, key_path, "an array of strings")
+
+
+def _config_unknown_keys(path, raw, known, prefix, report, strict):
+    for key in sorted(raw):
+        if str(key).startswith("_"):
+            continue
+        if key in known:
+            continue
+        key_path = prefix + str(key)
+        suggestion = difflib.get_close_matches(str(key), sorted(known), n=1)
+        hint = "; did you mean {0}?".format(suggestion[0]) if suggestion else ""
+        message = "unknown config key: {0} (in {1}){2}".format(key_path, path, hint)
+        if strict:
+            report.fail(message)
+        else:
+            report.warn(message)
+
+
+def _validate_config_layer(path, raw, report, strict):
+    _config_unknown_keys(path, raw, KNOWN_TOP_LEVEL, "", report, strict)
+    if "extends" in raw and not isinstance(raw["extends"], str):
+        _config_error(path, "extends", "a string")
+    if "placeholderMarker" in raw and not isinstance(raw["placeholderMarker"], str):
+        _config_error(path, "placeholderMarker", "a string")
+    if "stages" in raw:
+        stages = _config_object(raw["stages"], path, "stages")
+        for stage, required in stages.items():
+            if str(stage).startswith("_"):
+                continue
+            _config_str_list(required, path, "stages." + str(stage))
+    if "files" in raw:
+        files = _config_object(raw["files"], path, "files")
+        for name, rule in files.items():
+            if str(name).startswith("_"):
+                continue
+            key = "files." + str(name)
+            rule = _config_object(rule, path, key)
+            _config_unknown_keys(path, rule, KNOWN_FILE_RULE, key + ".", report, strict)
+            if "sections" in rule and not _is_sections(rule["sections"]):
+                _config_error(path, key + ".sections", "an array of section names (strings, or arrays of equivalent headings)")
+            if "maxLines" in rule and not _is_non_negative_int_or_none(rule["maxLines"]):
+                _config_error(path, key + ".maxLines", "a non-negative integer or null")
+            if "checkIfPresent" in rule and not isinstance(rule["checkIfPresent"], bool):
+                _config_error(path, key + ".checkIfPresent", "true or false")
+    if "requiredFiles" in raw:
+        legacy = _config_object(raw["requiredFiles"], path, "requiredFiles")
+        for name, sections in legacy.items():
+            _config_str_list(sections, path, "requiredFiles." + str(name))
+    if "budgets" in raw:
+        budgets = _config_object(raw["budgets"], path, "budgets")
+        for name, value in budgets.items():
+            if str(name).startswith("_"):
+                continue
+            if not _is_non_negative_int(value):
+                _config_error(path, "budgets." + str(name), "a non-negative integer")
+    if "lifecycle" in raw:
+        lifecycle = _config_object(raw["lifecycle"], path, "lifecycle")
+        _config_unknown_keys(path, lifecycle, KNOWN_LIFECYCLE, "lifecycle.", report, strict)
+        for key in ("drift", "next"):
+            if key in lifecycle and not isinstance(lifecycle[key], str):
+                _config_error(path, "lifecycle." + key, "a string")
+        for key in ("scopeHeading", "nextHeading"):
+            if key in lifecycle and not _is_str_or_str_list(lifecycle[key]):
+                _config_error(path, "lifecycle." + key, "a string or an array of strings")
+        for key in ("codeExtensions", "doneValues"):
+            if key in lifecycle:
+                _config_str_list(lifecycle[key], path, "lifecycle." + key)
+    if "alternatives" in raw:
+        alternatives = _config_object(raw["alternatives"], path, "alternatives")
+        for name, candidates in alternatives.items():
+            if str(name).startswith("_"):
+                continue
+            _config_str_list(candidates, path, "alternatives." + str(name))
+    if "scopes" in raw:
+        scopes = _config_object(raw["scopes"], path, "scopes")
+        for name, rule in scopes.items():
+            if str(name).startswith("_"):
+                continue
+            key = "scopes." + str(name)
+            rule = _config_object(rule, path, key)
+            _config_unknown_keys(path, rule, KNOWN_SCOPE_RULE, key + ".", report, strict)
+            for field in ("match", "allow"):
+                if field in rule:
+                    _config_str_list(rule[field], path, key + "." + field)
+    if "secrets" in raw:
+        secrets = _config_object(raw["secrets"], path, "secrets")
+        _config_unknown_keys(path, secrets, KNOWN_SECRETS, "secrets.", report, strict)
+        if "enabled" in secrets and not isinstance(secrets["enabled"], bool):
+            _config_error(path, "secrets.enabled", "true or false")
+        if "allow" in secrets and not isinstance(secrets["allow"], str):
+            _config_error(path, "secrets.allow", "a string")
+        if "rules" in secrets:
+            if not isinstance(secrets["rules"], list):
+                _config_error(path, "secrets.rules", "an array of objects")
+            for index, rule in enumerate(secrets["rules"]):
+                rule = _config_object(rule, path, "secrets.rules[{0}]".format(index))
+                for field in ("name", "pattern"):
+                    if field in rule and not isinstance(rule[field], str):
+                        _config_error(path, "secrets.rules[{0}].{1}".format(index, field), "a string")
+                if "valueGroup" in rule and not _is_non_negative_int(rule["valueGroup"]):
+                    _config_error(path, "secrets.rules[{0}].valueGroup".format(index), "a non-negative integer")
+    if "collections" in raw:
+        collections = _config_object(raw["collections"], path, "collections")
+        for pattern, rule in collections.items():
+            if str(pattern).startswith("_"):
+                continue
+            key = "collections." + str(pattern)
+            rule = _config_object(rule, path, key)
+            _config_unknown_keys(path, rule, KNOWN_COLLECTION_RULE, key + ".", report, strict)
+            for field in ("level", "touchedLevel"):
+                if field in rule and not isinstance(rule[field], str):
+                    _config_error(path, key + "." + field, "a string")
+            if "sections" in rule and not _is_sections(rule["sections"]):
+                _config_error(path, key + ".sections", "an array of section names (strings, or arrays of equivalent headings)")
+            if "maxLines" in rule and not _is_non_negative_int_or_none(rule["maxLines"]):
+                _config_error(path, key + ".maxLines", "a non-negative integer or null")
+    if "lessons" in raw:
+        lessons = _config_object(raw["lessons"], path, "lessons")
+        _config_unknown_keys(path, lessons, KNOWN_LESSONS, "lessons.", report, strict)
+        for field in ("file", "section", "level", "touchedLevel"):
+            if field in lessons and not isinstance(lessons[field], str):
+                _config_error(path, "lessons." + field, "a string")
+        if "maxItems" in lessons and not _is_non_negative_int(lessons["maxItems"]):
+            _config_error(path, "lessons.maxItems", "a non-negative integer")
+    if "skill" in raw:
+        skill = _config_object(raw["skill"], path, "skill")
+        _config_unknown_keys(path, skill, KNOWN_SKILL, "skill.", report, strict)
+        for field in ("maxSkillBytes", "descriptionMaxChars"):
+            if field in skill and not _is_non_negative_int(skill[field]):
+                _config_error(path, "skill." + field, "a non-negative integer")
+
+
+def validate_config(config_path, report, strict):
+    """Validate every config layer before merge; unknown keys are findings, not ignores."""
+    for path, raw in layer_configs(config_path):
+        _validate_config_layer(path, raw, report, strict)
 
 
 def load_rules(config_path):
@@ -1217,6 +1426,8 @@ def run(args):
             inventory_index = None
 
     print("config " + str(config))
+    report = Report()
+    validate_config(config, report, args.strict)
 
     def in_scope(name):
         if index is not None:
@@ -1265,7 +1476,6 @@ def run(args):
         clean_message = "no published file links into ignored paths"
         skipped_paths = len(ignored_paths)
 
-    report = Report()
     if args.stage == "community" and (args.staged or args.published):
         # The community stage exists to publish those four files: when they are
         # out of the current scope's reach they are missing, not excused.
