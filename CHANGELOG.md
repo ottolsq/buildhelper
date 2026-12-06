@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- 暂无。下一批从 `docs/plan.md` 的复审条件开始。
+
+## 0.4.1 — 2026-12-06
+
 - 修复 `secrets.rules` 未知固定字段被静默放行：拼错 `pattern` 等字段现在默认 WARN、`--strict` 升 FAIL。
 - 配置类型错误改为在合并与解析 `extends` 之前报出，并定位到文件与键路径（如 `extends: true`、`files.README.md: 5`）。
 - 规划接续与必填检查共用范围判定：`--staged` / `--published` 排除的计划归 `expected-exclusion`，不再误报 `unverified`。
