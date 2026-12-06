@@ -817,7 +817,9 @@ class ConfigDiagnosticsTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("WARN  unknown config key: files.README.md.maxLine", result.stdout)
-        self.assertIn(str(config), result.stdout)
+        # Windows CI can hand out 8.3 short temp paths (RUNNER~1); the validator
+        # prints the resolved path, so compare against the resolved one too.
+        self.assertIn(str(config.resolve()), result.stdout)
         self.assertIn("did you mean maxLines?", result.stdout)
 
     def test_unknown_key_fails_under_strict(self):
@@ -841,7 +843,7 @@ class ConfigDiagnosticsTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("unknown config key: files.README.md.maxLine", result.stdout)
-        self.assertIn(str(child), result.stdout)
+        self.assertIn(str(child.resolve()), result.stdout)
 
     def test_dynamic_keys_are_not_reported_as_unknown(self):
         self.write("CUSTOM.md", "# Custom\n")
