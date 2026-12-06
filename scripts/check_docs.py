@@ -152,6 +152,7 @@ KNOWN_TOP_LEVEL = {
 KNOWN_FILE_RULE = {"sections", "maxLines", "checkIfPresent"}
 KNOWN_LIFECYCLE = {"drift", "next", "scopeHeading", "nextHeading", "codeExtensions", "doneValues"}
 KNOWN_SECRETS = {"enabled", "rules", "allow"}
+KNOWN_SECRET_RULE = {"name", "pattern", "valueGroup"}
 KNOWN_SCOPE_RULE = {"match", "allow"}
 KNOWN_COLLECTION_RULE = {"level", "touchedLevel", "sections", "maxLines"}
 KNOWN_LESSONS = {"file", "section", "maxItems", "level", "touchedLevel"}
@@ -177,8 +178,10 @@ def layer_configs(config_path, seen=None):
         raise ConfigError("config must be a JSON object: " + str(path))
     layers = []
     base = settings.get("extends")
+    if base is not None and not isinstance(base, str):
+        raise ConfigError("{0}: extends must be a string".format(path))
     if base:
-        base_path = (path.parent / str(base)).resolve()
+        base_path = (path.parent / base).resolve()
         if not base_path.is_file():
             raise ConfigError(
                 "config extends missing file: {0} (from {1}); extends paths resolve from the config file's own directory".format(
@@ -358,7 +361,9 @@ def _validate_config_layer(path, raw, report, strict):
             if not isinstance(secrets["rules"], list):
                 _config_error(path, "secrets.rules", "an array of objects")
             for index, rule in enumerate(secrets["rules"]):
-                rule = _config_object(rule, path, "secrets.rules[{0}]".format(index))
+                key = "secrets.rules[{0}]".format(index)
+                rule = _config_object(rule, path, key)
+                _config_unknown_keys(path, rule, KNOWN_SECRET_RULE, key + ".", report, strict)
                 for field in ("name", "pattern"):
                     if field in rule and not isinstance(rule[field], str):
                         _config_error(path, "secrets.rules[{0}].{1}".format(index, field), "a string")
@@ -1251,14 +1256,13 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index, sta
         path, text = plan_document(root, settings, in_scope, index)
         if path is None:
             candidates = plan_candidates(settings)
-            present = [name for name in candidates if file_exists(root, name, index)]
             required = required_files(stages, stage)
-            if present:
-                report.skip("planning handoff", "expected-exclusion",
-                            "plan document outside the current scope (--published/--staged)")
-            elif any(name in required for name in candidates):
+            if any(name in required and in_scope(name) for name in candidates):
                 report.skip("planning handoff", "unverified",
                             "plan document missing at this stage; required-file check reports the gap")
+            elif any(not in_scope(name) for name in candidates):
+                report.skip("planning handoff", "expected-exclusion",
+                            "plan document outside the current scope (--published/--staged)")
             else:
                 report.skip("planning handoff", "expected-exclusion",
                             "no plan document in this stage")
@@ -1437,6 +1441,12 @@ def run(args):
     if args.published and args.staged:
         raise ConfigError("--published and --staged are mutually exclusive")
 
+    print("config " + str(config))
+    report = Report()
+    # Validate every layer before merging or resolving extends: a wrong type as
+    # early as this must name the file and key, not surface as a TypeError.
+    validate_config(config, report, args.strict)
+
     settings, stages, files = load_rules(config)
     all_names = required_files(stages, args.stage)
     material_root = Path(__file__).resolve().parent.parent / "references"
@@ -1456,10 +1466,6 @@ def run(args):
             inventory_index = index_paths(root)
         except ConfigError:
             inventory_index = None
-
-    print("config " + str(config))
-    report = Report()
-    validate_config(config, report, args.strict)
 
     def in_scope(name):
         if index is not None:

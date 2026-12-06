@@ -909,12 +909,29 @@ class ConfigDiagnosticsTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_unknown_secret_rule_key_warns_and_fails_under_strict(self):
+        config = self.write_config("checks.json", self.minimal(secrets={
+            "enabled": True,
+            "rules": [{"name": "custom", "patern": "token"}],
+        }))
+
+        warned = self.check(config)
+        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
+        self.assertIn("WARN  unknown config key: secrets.rules[0].patern", warned.stdout)
+        self.assertIn("did you mean pattern?", warned.stdout)
+
+        strict = self.check(config, "-strict")
+        self.assertEqual(strict.returncode, 1, strict.stdout + strict.stderr)
+        self.assertIn("FAIL  unknown config key: secrets.rules[0].patern", strict.stdout)
+
     def test_wrong_types_are_config_errors_not_tracebacks(self):
         cases = [
             (self.minimal(stages=[]), "stages must be a JSON object"),
             (self.minimal(stages={"founding": "README.md"}), "stages.founding must be an array of strings"),
             (self.minimal(files={"README.md": {"sections": "# "}}), "files.README.md.sections must be an array of section names"),
             (self.minimal(files={"README.md": ["# "]}), "files.README.md must be a JSON object"),
+            (self.minimal(files={"README.md": 5}), "files.README.md must be a JSON object"),
+            (self.minimal(extends=True), "extends must be a string"),
             (self.minimal(files={"README.md": {"sections": ["# "], "maxLines": "5"}}), "files.README.md.maxLines must be a non-negative integer or null"),
             (self.minimal(lifecycle=[]), "lifecycle must be a JSON object"),
             (self.minimal(budgets={"docs": "8"}), "budgets.docs must be a non-negative integer"),
@@ -1100,6 +1117,24 @@ class LifecycleSkipTests(unittest.TestCase):
             [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(self.config), *args],
             capture_output=True, encoding="utf-8",
         )
+
+    def git(self, *args):
+        subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            check=True, capture_output=True, encoding="utf-8",
+        )
+
+    def test_plan_outside_index_is_expected_exclusion_not_unverified(self):
+        self.write("docs/plan.md", "# Plan\n")
+        self.git("init")
+        self.git("add", "README.md")
+
+        result = self.check("-stage", "milestone", "--staged")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("skip  local-only (not in git index): docs/plan.md", result.stdout)
+        self.assertIn("skip  planning handoff (expected-exclusion): plan document outside the current scope", result.stdout)
+        self.assertNotIn("planning handoff (unverified)", result.stdout)
 
     def test_missing_plan_at_founding_is_an_expected_exclusion(self):
         result = self.check()
