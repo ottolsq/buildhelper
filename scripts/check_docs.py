@@ -308,7 +308,9 @@ def _validate_config_layer(path, raw, report, strict):
     if "requiredFiles" in raw:
         legacy = _config_object(raw["requiredFiles"], path, "requiredFiles")
         for name, sections in legacy.items():
-            _config_str_list(sections, path, "requiredFiles." + str(name))
+            if not _is_sections(sections):
+                _config_error(path, "requiredFiles." + str(name),
+                              "an array of section names (strings, or arrays of equivalent headings)")
     if "budgets" in raw:
         budgets = _config_object(raw["budgets"], path, "budgets")
         for name, value in budgets.items():

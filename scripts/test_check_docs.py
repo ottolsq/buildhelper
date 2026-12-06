@@ -882,6 +882,21 @@ class ConfigDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("unknown config key", result.stdout)
 
+    def test_legacy_required_files_accepts_alternative_headings(self):
+        config = self.write_config("checks.json", {
+            "requiredFiles": {"README.md": [["## A", "## B"], "# "]},
+        })
+        self.write("README.md", "# Project\n\n## B\n")
+
+        accepted = self.check(config)
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+        self.assertIn("ok    sections: README.md", accepted.stdout)
+
+        self.write("README.md", "# Project\n\n## C\n")
+        rejected = self.check(config)
+        self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+        self.assertIn("missing section in README.md: ## A / ## B", rejected.stdout)
+
     def test_nested_equivalent_headings_are_valid_sections(self):
         config = self.write_config("checks.json", self.minimal(files={
             "README.md": {"sections": ["# ", ["## A", "## B"]]},
