@@ -249,10 +249,10 @@ class ScanScopeTests(unittest.TestCase):
         published = self.check_project("--published")
         self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
 
-        self.write("docs/architecture.md", "## 组件\n## 数据流\n" + "note\n" * 119)
+        self.write("docs/architecture.md", "## 组件\n## 数据流\n" + "note\n" * 169)
         valid = self.check_project()
         self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
-        self.assertIn("WARN  length 121/120 lines in docs/architecture.md", valid.stdout)
+        self.assertIn("WARN  length 171/120 non-blank lines in docs/architecture.md", valid.stdout)
 
     def test_config_without_stages_can_declare_an_optional_guide(self):
         self.write("checks.json", json.dumps({"files": {
@@ -696,6 +696,122 @@ class BudgetTests(unittest.TestCase):
         self.assertIn("ok    budget (docs): 1/2 file(s)", result.stdout)
 
 
+class LengthAdvisoryTests(unittest.TestCase):
+    """A line budget is a health check, not a writing target."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
+        })
+        self.write("README.md", "# Project\n")
+
+    def write(self, relative_path, text):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def write_config(self, payload, name="checks.json"):
+        path = self.root / name
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def readme(self, note_lines, blank_lines=0):
+        self.write("README.md", "# Project\n" + "\n" * blank_lines + "note\n" * note_lines)
+
+    def check(self, *args, config=None):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "-root", str(self.root), "-config", str(config or self.config), *args],
+            capture_output=True, encoding="utf-8",
+        )
+
+    def test_reports_only_after_the_tolerance_band(self):
+        self.readme(11)  # 12 non-blank lines: inside 10 + 25%, still quiet
+        inside = self.check()
+        self.assertEqual(inside.returncode, 0, inside.stdout + inside.stderr)
+        self.assertNotIn("length", inside.stdout)
+
+        self.readme(12)  # 13 non-blank lines: over the band
+        outside = self.check()
+        self.assertEqual(outside.returncode, 0, outside.stdout + outside.stderr)
+        self.assertIn("WARN  length 13/10 non-blank lines in README.md", outside.stdout)
+        self.assertIn("advisory, split or relocate instead of cutting description", outside.stdout)
+
+    def test_blank_lines_are_ignored_by_default(self):
+        self.readme(4, blank_lines=30)  # 5 non-blank lines, 35 raw lines
+        quiet = self.check()
+        self.assertEqual(quiet.returncode, 0, quiet.stdout + quiet.stderr)
+        self.assertNotIn("length", quiet.stdout)
+
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
+            "length": {"countBlankLines": True},
+        })
+        counted = self.check(config=config)
+        self.assertIn("WARN  length 35/10 lines in README.md", counted.stdout)
+
+    def test_strict_promotes_the_limit_to_a_failure(self):
+        self.readme(9)  # exactly the limit: strict must still pass
+        at_limit = self.check("-strict")
+        self.assertEqual(at_limit.returncode, 0, at_limit.stdout + at_limit.stderr)
+
+        self.readme(12)  # 13 non-blank lines
+        over = self.check("-strict")
+        self.assertEqual(over.returncode, 1, over.stdout + over.stderr)
+        self.assertIn("FAIL  length 13/10 non-blank lines in README.md (--strict)", over.stdout)
+
+    def test_collections_length_does_not_follow_touched_level(self):
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "collections": {"docs/adr/*.md": {
+                "level": "warn", "touchedLevel": "fail",
+                "sections": ["## Context"], "maxLines": 10,
+            }},
+        })
+        adr = self.write("docs/adr/001-topic.md", "## Context\n" + "y\n" * 9)
+        for args in (["git", "init"], ["git", "add", "-A"],
+                     ["git", "-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-m", "init"]):
+            subprocess.run(args, cwd=str(self.root), capture_output=True)
+
+        adr.write_text("## Context\n" + "y\n" * 29, encoding="utf-8")  # touched and 3x the budget
+        over = self.check(config=config)
+        self.assertEqual(over.returncode, 0, over.stdout + over.stderr)
+        self.assertIn("WARN  length 30/10 non-blank lines in docs/adr/001-topic.md", over.stdout)
+
+        adr.write_text("# Wrong heading\n" + "y\n" * 9, encoding="utf-8")  # structure still follows touchedLevel
+        broken = self.check(config=config)
+        self.assertEqual(broken.returncode, 1, broken.stdout + broken.stderr)
+        self.assertIn("FAIL  missing section in docs/adr/001-topic.md: ## Context", broken.stdout)
+
+    def test_length_section_is_validated(self):
+        bad = self.write_config(dict({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "length": {"tolerance": "0.25"},
+        }), name="bad.json")
+        result = self.check(config=bad)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("error:", result.stderr)
+        self.assertIn("length.tolerance must be a non-negative number", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+        typo = self.write_config(dict({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "length": {"tolerence": 0.1},
+        }), name="typo.json")
+        warned = self.check(config=typo)
+        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
+        self.assertIn("unknown config key: length.tolerence", warned.stdout)
+        self.assertIn("did you mean tolerance?", warned.stdout)
+
+
 class ConfigExtendsTests(unittest.TestCase):
     def test_child_config_overrides_only_its_own_keys(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -718,7 +834,7 @@ class ConfigExtendsTests(unittest.TestCase):
                 [sys.executable, str(SCRIPT), "-root", str(root), "-config", str(root / "base.json")],
                 capture_output=True, encoding="utf-8",
             )
-            self.assertIn("WARN  length 21/5 lines in README.md", base.stdout)
+            self.assertIn("WARN  length 21/5 non-blank lines in README.md", base.stdout)
 
     def test_extends_loop_is_a_config_error(self):
         with tempfile.TemporaryDirectory() as directory:

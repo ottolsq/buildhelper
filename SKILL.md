@@ -139,7 +139,7 @@ buildhelper 自己的 `docs/` 是本地维护记录。使用者从安装包内�
 | `docs/test-records.md` | 验收结论、已知缺陷与复现、证据位置 |
 | `AGENTS.md` | 简明协作约定、可复现的命令和运行要求、实际模块边界、禁止事项、验收及本地提交方式 |
 
-长度上限不写在这里：`references/checks.json` 的 `maxLines` 是唯一事实源，超限报 WARN 但不阻断。
+长度上限的数值和口径都只在 `references/checks.json`：`maxLines` 是上限，`length` 段决定怎么算、何时报。默认按**非空行**计数，超出上限 25% 以内不输出任何内容，再多才给一条 advisory WARN，退出码不变；`--strict` 下超过上限即 FAIL。**行数是事后体检，不是写作预算**：超限先拆分或迁到归属目录，不要为凑数删掉描述、命令、错误原文这类可验证内容（2026-12-11 用户反馈：agent 会把 `47/40` 当目标去压缩说明）。
 
 ## 反模式（禁止）
 
@@ -149,6 +149,7 @@ buildhelper 自己的 `docs/` 是本地维护记录。使用者从安装包内�
 - 把命令手抄进 README 而不指向真实脚本名
 - 用自己编的目标替代用户确认，或把「待定」当成已完成
 - 不要链接此刻不存在的文件：阶段文档等它产生后再加索引（2026-11-22 dogfooding 暴露，模板索引会让立项即断链）
+- 为了让长度检查通过去删描述、合并句子或省略示例：先拆分或迁到归属目录；真要精简只删重复，不删事实（命令、路径、错误原文、数据）
 - 存量项目不要为了通过长度检查去压缩 README：先补缺失文档，超长记为已知（2026-11-22 ctrip：168 行 vs 上限 40，压缩等于重写）
 - 把「整理」做成「旧文档原样搬进 `docs/history/`」：归档不是去处，结论必须有新的落点，引用也要跟着改
 - 只按 README 索引盘点存量文档：没被索引的文件永远处理不到，而它们往往最该处理
@@ -191,9 +192,9 @@ python  "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -stage fou
 
 扫描范围按模式不同：本地模式照常读取必填文件所在的本地文档目录（通常就是被忽略的 `docs/`），其他被忽略路径（归档、生成物、`study/` 这类研究目录）跳过，并打印 `skip  gitignored (not scanned)` 列出排除了哪些；`--published` 只扫会随仓库发布的文件。每次运行都会打印 `config <配置文件>` 和一行 `scan ...`，写明扫了几份、跳过几份，判断「没报警」是真没问题还是没扫到，看这几行。**判定一次检查是否真的生效**：`config` 行确认用的哪份配置，`scan` 行确认扫到几份；带 `skip` 的检查即使同段输出里有 `ok` 也不能算通过；`skip` 会标类别：`expected-exclusion`（模式/阶段预期排除，不算失败）、`unverified`（无法判定）、`unavailable`（该跑没跑），后两类不得当成通过。代码围栏里的示例链接和 `<!-- fill -->` 不算真链接、也不算未填占位符。没有 Python 时不要硬跑，按 `references/checklist.md` 人工核对。
 
-阶段、章节、长度、文档预算、归属规则都在 `references/checks.json`，要加检查项就改那个文件，不改脚本。
+阶段、章节、长度上限与口径（`length`）、文档预算、归属规则都在 `references/checks.json`，要加检查项就改那个文件，不改脚本。
 文档漂移与规划接续也在同文件配置（`lifecycle.drift` / `lifecycle.next`）：改动集合里有代码却没有任何 markdown 改动时按 `drift` 报 WARN 或 FAIL；`docs/plan.md` 的「本期范围」全部完成而「下一个里程碑」为空时按 `next` 处理。阈值语义见 `references/lifecycle.md` 第四、五节。
-多文件文档目录由 `collections` 约束结构：`docs/adr/*.md`、`docs/history/*.md`、`docs/postmortems/*.md` 逐个检查必填章节与长度。存量文件按 `level`（默认 `warn`），本次改动或新增的文件按 `touchedLevel`（默认 `fail`）——**改过就必须合规**，避免“只补一半也算完成”。
+多文件文档目录由 `collections` 约束结构：`docs/adr/*.md`、`docs/history/*.md`、`docs/postmortems/*.md` 逐个检查必填章节与长度。**章节**按 `level`（默认 `warn`）/ `touchedLevel`（默认 `fail`）判：改动或新增的文件必须结构合规，避免“只补一半也算完成”；**长度**只按 `length` 段判，不跟随改动状态——改一份 ADR 不会因为它写长了就判失败。
 `AGENTS.md` 的「已踩的坑」由 `lessons` 检查：每条须带来源日期（`YYYY-MM-DD`），条数不超过 `maxItems`（默认 10）。超限时先合并或淘汰，而不是继续堆叠；改动过该文件时未达标直接失败。
 
 ### 项目适配
@@ -206,7 +207,7 @@ python  "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -stage fou
 python "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -config "<skill 根>/references/checks-stock.json"
 ```
 
-`references/checks-stock.json` 只放宽已有 README 和架构文档的长度上限，其他规则照旧。它 `extends` 同目录的 `checks.json`；`extends` 按**配置文件所在目录**解析，复制单个文件到项目后会找不到基础配置，以 `2` 退出并打印缺失路径。
+`references/checks-stock.json` 只放宽已有 README 和架构文档的长度上限，其他规则照旧（`length` 的口径一并继承）。它 `extends` 同目录的 `checks.json`；`extends` 按**配置文件所在目录**解析，复制单个文件到项目后会找不到基础配置，以 `2` 退出并打印缺失路径。
 
 项目要加自己的规则时，另写一份项目配置并 `extends` 上面那份。相对路径从新配置所在目录算起，例如 skill 装在 `.agents/skills/project-docs`、项目配置放 `docs/checks.json`：
 

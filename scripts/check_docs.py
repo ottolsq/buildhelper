@@ -147,7 +147,7 @@ def file_exists(root, name, index):
 KNOWN_TOP_LEVEL = {
     "placeholderMarker", "extends", "requiredFiles", "stages", "files",
     "budgets", "lifecycle", "alternatives", "scopes", "secrets",
-    "collections", "lessons", "skill",
+    "collections", "lessons", "skill", "length",
 }
 KNOWN_FILE_RULE = {"sections", "maxLines", "checkIfPresent"}
 KNOWN_LIFECYCLE = {"drift", "next", "scopeHeading", "nextHeading", "codeExtensions", "doneValues"}
@@ -157,6 +157,7 @@ KNOWN_SCOPE_RULE = {"match", "allow"}
 KNOWN_COLLECTION_RULE = {"level", "touchedLevel", "sections", "maxLines"}
 KNOWN_LESSONS = {"file", "section", "maxItems", "level", "touchedLevel"}
 KNOWN_SKILL = {"maxSkillBytes", "descriptionMaxChars"}
+KNOWN_LENGTH = {"level", "tolerance", "countBlankLines"}
 
 
 def layer_configs(config_path, seen=None):
@@ -228,6 +229,10 @@ def _is_non_negative_int(value):
 
 def _is_non_negative_int_or_none(value):
     return value is None or _is_non_negative_int(value)
+
+
+def _is_non_negative_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
 
 
 def _is_str_list(value):
@@ -321,6 +326,15 @@ def _validate_config_layer(path, raw, report, strict):
                 continue
             if not _is_non_negative_int(value):
                 _config_error(path, "budgets." + str(name), "a non-negative integer")
+    if "length" in raw:
+        length = _config_object(raw["length"], path, "length")
+        _config_unknown_keys(path, length, KNOWN_LENGTH, "length.", report, strict)
+        if "level" in length and not isinstance(length["level"], str):
+            _config_error(path, "length.level", "a string")
+        if "tolerance" in length and not _is_non_negative_number(length["tolerance"]):
+            _config_error(path, "length.tolerance", "a non-negative number")
+        if "countBlankLines" in length and not isinstance(length["countBlankLines"], bool):
+            _config_error(path, "length.countBlankLines", "true or false")
     if "lifecycle" in raw:
         lifecycle = _config_object(raw["lifecycle"], path, "lifecycle")
         _config_unknown_keys(path, lifecycle, KNOWN_LIFECYCLE, "lifecycle.", report, strict)
@@ -703,10 +717,66 @@ def section_label(section):
     return str(section)
 
 
-def check_required(root, files, names, settings, report, in_scope, index):
+DEFAULT_LENGTH_RULE = {"level": "warn", "tolerance": 0.25, "countBlankLines": False}
+
+
+def length_rule(settings):
+    """Resolve the length policy once, so files and collections share one budget."""
+    raw = settings.get("length")
+    rule = dict(DEFAULT_LENGTH_RULE)
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            if key in rule:
+                rule[key] = value
+    return rule
+
+
+def counted_lines(text, count_blank):
+    lines = text.splitlines()
+    if count_blank:
+        return len(lines)
+    return sum(1 for line in lines if line.strip())
+
+
+def report_length(report, name, text, limit, rule, strict):
+    """Report an over-length document; stays quiet inside the tolerance band.
+
+    A budget that shows up in every run becomes a number to hit, and the cheapest
+    way to hit it is to delete the prose that made the document useful.  So the
+    check is advisory by default: it speaks only once the file is clearly over,
+    and what it says is where the content should go instead of what to cut.
+    Returns True when it reported a failure or a warning.
+    """
+    if not isinstance(limit, int) or limit <= 0:
+        return False
+    count_blank = bool(rule.get("countBlankLines"))
+    lines = counted_lines(text, count_blank)
+    kind = "lines" if count_blank else "non-blank lines"
+    if strict:
+        if lines > limit:
+            report.fail("length {0}/{1} {2} in {3} (--strict)".format(lines, limit, kind, name))
+            return True
+        return False
+    if lines <= int(limit * (1 + (rule.get("tolerance") or 0))):
+        return False
+    message = "length {0}/{1} {2} in {3} (+{4}; advisory, split or relocate instead of cutting description)".format(
+        lines, limit, kind, name, lines - limit)
+    level = str(rule.get("level") or "warn").lower()
+    if level == "fail":
+        report.fail(message)
+        return True
+    if level == "note":
+        print("note  " + message)
+        return False
+    report.warn(message)
+    return True
+
+
+def check_required(root, files, names, settings, report, in_scope, index, strict=False):
     if not names:
         report.warn("no files required by this stage")
         return
+    length = length_rule(settings)
     for name in names:
         rule = files.get(name) or {}
         if not file_exists(root, name, index):
@@ -725,11 +795,7 @@ def check_required(root, files, names, settings, report, in_scope, index):
         else:
             report.ok("sections: " + name)
 
-        limit = rule.get("maxLines")
-        if isinstance(limit, int) and limit > 0:
-            lines = len(text.splitlines())
-            if lines > limit:
-                report.warn("length {0}/{1} lines in {2}".format(lines, limit, name))
+        report_length(report, name, text, rule.get("maxLines"), length, strict)
 
 
 def warn_if_container(root, report):
@@ -1307,11 +1373,12 @@ def check_lifecycle(root, settings, stages, report, staged, in_scope, index, sta
                       "propose 1-3 candidate milestones for the user to choose")
 
 
-def check_collections(root, settings, report, in_scope, staged_index):
+def check_collections(root, settings, report, in_scope, staged_index, strict=False):
     """Validate every file matched by a glob pattern (ADRs, phase records, postmortems)."""
     collections = settings.get("collections") or {}
     if not isinstance(collections, dict):
         return
+    length = length_rule(settings)
     try:
         changed = set(pending_paths(root, staged_index is not None))
     except ConfigError:
@@ -1351,16 +1418,11 @@ def check_collections(root, settings, report, in_scope, staged_index):
                     report.fail(message)
                 else:
                     report.warn(message)
-            if isinstance(limit, int) and limit > 0:
-                lines = len(text.splitlines())
-                if lines > limit:
-                    problems += 1
-                    level_for_length = touched_level if name in changed else level
-                    message = "length {0}/{1} lines in {2}".format(lines, limit, name)
-                    if level_for_length == "fail":
-                        report.fail(message)
-                    else:
-                        report.warn(message)
+            # Length is advisory and independent of `touchedLevel`: editing an ADR
+            # must not turn "this got long" into a failed build to be fixed by
+            # deleting the reasoning that made the ADR worth writing.
+            if report_length(report, name, text, limit, length, strict):
+                problems += 1
         if not problems:
             report.ok("collections: " + pattern)
 
@@ -1523,11 +1585,11 @@ def run(args):
                 report.fail("missing file ({0}): {1}".format(reason, name))
     if args.inventory:
         inventory_report(root, markdown, settings, files, inventory_index, in_scope, reader, index)
-    check_required(root, files, names, settings, report, in_scope, index)
+    check_required(root, files, names, settings, report, in_scope, index, args.strict)
     check_scopes(root, markdown, settings, report)
     check_budget(root, markdown, settings, report)
     check_lifecycle(root, settings, stages, report, args.staged, in_scope, index, args.stage)
-    check_collections(root, settings, report, in_scope, index)
+    check_collections(root, settings, report, in_scope, index, args.strict)
     check_lessons(root, settings, report, in_scope, index)
     check_links(root, markdown, report, reader, unpublished, label, clean_message, index, indexed)
     check_adr(root, ignore_rules if args.published else (), report, tracked=index)
@@ -1563,7 +1625,7 @@ def main(argv=None):
     parser.add_argument("-published", "--published", action="store_true", help="check only files that a clone would receive (skips gitignored ones)")
     parser.add_argument("-staged", "--staged", action="store_true", help="check exactly what the git index would commit (needs a git work tree)")
     parser.add_argument("-inventory", "--inventory", action="store_true", help="list every document with its role and a consolidation proposal (reads only)")
-    parser.add_argument("-strict", "--strict", action="store_true", help="treat unfilled placeholders and possible secrets as failures")
+    parser.add_argument("-strict", "--strict", action="store_true", help="treat unfilled placeholders, possible secrets and over-length documents as failures")
     args = parser.parse_args(argv)
 
     try:

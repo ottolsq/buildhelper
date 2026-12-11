@@ -57,6 +57,7 @@ python scripts\test_check_docs.py
 - staged 下任何 `is_file()` 判断都是漏检入口：只要它决定“要不要检查”，删掉工作区文件就能让该检查静默跳过 → 一律改用 `file_exists()`（2026-12-01，复审第 4 轮）
 - 解析 markdown 结构（标题层级、小节边界、表格归属）前先过 `mask_fenced()`：示例代码里写的 `## xxx` 会被当成真标题，把一节提前截断，让后置检查静默放行（2026-12-01，复审第 5 轮）
 - Windows runner 上直接 `print` 子进程输出会因 cp1252 报 `UnicodeEncodeError`（`ok lessons ... 条` 命中）→ CI job 级设 `PYTHONIOENCODING: utf-8`，action 同步升到 node24 版本（2026-12-01，CI run 28）
+- 把长度上限放进每次运行的输出，agent 会把它当目标去删描述 → 长度改 advisory：容差 25%、计数不含空行、文案给拆分出口（2026-12-11，用户反馈，ADR-011）
 
 ## 文档指针
 

@@ -96,6 +96,11 @@
       "maxLines": 60
     }
   },
+  "length": {
+    "level": "warn",
+    "tolerance": 0.25,
+    "countBlankLines": false
+  },
   "budgets": {
     "docs": 8
   },
