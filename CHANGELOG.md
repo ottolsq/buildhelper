@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **BREAKING** 技能改名：frontmatter `name` 由 `project-docs` 改为 `buildhelper`，安装目录、符号链接、示例路径与 CI 断言同步更新。按旧名安装的目录需改名为 `buildhelper`，否则目录名与 `name` 不一致。
 - 长度检查改为 advisory：默认只数非空行，超过 `maxLines` 25% 才输出一条 WARN，退出码不变；`--strict` 下超过上限即 FAIL。新增顶层配置 `length`（`level` / `tolerance` / `countBlankLines`）。
 - `collections` 的长度不再跟随 `touchedLevel`：改动过的 ADR、阶段记录、复盘超长只会 WARN，结构不合规仍 FAIL（ADR-011）。
 - 修复文档自相矛盾：`SKILL.md` 曾同时声明「超限 WARN 不阻断」和「改动文件超限 FAIL」，现统一为上面的口径，并在 WARN 文案里给出拆分/迁移出口。

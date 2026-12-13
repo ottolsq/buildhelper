@@ -1,5 +1,5 @@
 ---
-name: project-docs
+name: buildhelper
 description: Scaffold and maintain a project's documentation set — goal and scope, architecture with ADRs, milestone plan, phase records, test records, README, CHANGELOG, and project-level AGENTS.md constraints. Use when starting a project, opening or closing a milestone, preparing a release, running a retrospective, or when asked to organize, audit, or scaffold project documentation.
 whenToUse: 新项目立项、里程碑开始或结束、发版、复盘，或被要求整理、补齐、审计项目文档
 ---
@@ -209,11 +209,11 @@ python "<skill 根>/scripts/check_docs.py" -root "<目标项目根>" -config "<s
 
 `references/checks-stock.json` 只放宽已有 README 和架构文档的长度上限，其他规则照旧（`length` 的口径一并继承）。它 `extends` 同目录的 `checks.json`；`extends` 按**配置文件所在目录**解析，复制单个文件到项目后会找不到基础配置，以 `2` 退出并打印缺失路径。
 
-项目要加自己的规则时，另写一份项目配置并 `extends` 上面那份。相对路径从新配置所在目录算起，例如 skill 装在 `.agents/skills/project-docs`、项目配置放 `docs/checks.json`：
+项目要加自己的规则时，另写一份项目配置并 `extends` 上面那份。相对路径从新配置所在目录算起，例如 skill 装在 `.agents/skills/buildhelper`、项目配置放 `docs/checks.json`：
 
 ```json
 {
-  "extends": "../.agents/skills/project-docs/references/checks-stock.json",
+  "extends": "../.agents/skills/buildhelper/references/checks-stock.json",
   "stages": { "milestone": ["ROADMAP.md"] },
   "files": {
     "ROADMAP.md": { "sections": ["## 当前里程碑（M1）", "### 完成定义（DoD）", "### 风险", "### 验收方式"], "maxLines": 120 },

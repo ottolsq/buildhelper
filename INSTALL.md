@@ -18,20 +18,20 @@ This repository is itself a skill package, but *where* it goes depends on your a
 Install into the cross-tool location; DSH picks it up directly and most tools can be linked to it:
 
 ```bash
-git clone https://github.com/ottolsq/buildhelper.git .agents/skills/project-docs
+git clone https://github.com/ottolsq/buildhelper.git .agents/skills/buildhelper
 ```
 
 Tools that only read their own directory: link it (on Windows this needs developer mode or admin rights):
 
 ```bash
-ln -s ../../.agents/skills/project-docs .claude/skills/project-docs
+ln -s ../../.agents/skills/buildhelper .claude/skills/buildhelper
 ```
 
 ## 2. Agents without skill support
 
 No directory change needed; two options:
 
-1. Add a pointer in the project's `AGENTS.md` or rules file: the doc workflow lives in `.agents/skills/project-docs/SKILL.md`.
+1. Add a pointer in the project's `AGENTS.md` or rules file: the doc workflow lives in `.agents/skills/buildhelper/SKILL.md`.
 2. Paste the contents of `SKILL.md` into the conversation.
 
 ## 3. No agent at all
@@ -45,7 +45,7 @@ The repo degrades to templates plus a checklist; `git clone` it anywhere:
 ## Updating and pinning
 
 ```bash
-git -C <project>/.agents/skills/project-docs pull   # update to latest
+git -C <project>/.agents/skills/buildhelper pull   # update to latest
 git clone --branch <tag> https://github.com/ottolsq/buildhelper.git ...                 # pin (meaningful once tags exist)
 ```
 
@@ -54,11 +54,11 @@ git clone --branch <tag> https://github.com/ottolsq/buildhelper.git ...         
 For a local checkout created by the clone command above, add this one line to the target project's root `.gitignore`. Adjust the path if you chose a different installation directory.
 
 ```gitignore
-/.agents/skills/project-docs/
+/.agents/skills/buildhelper/
 ```
 
 A user-level installation lives outside the project and requires no project ignore entry. To pin a shared project installation in Git, use a submodule. The target project keeps its own rules for `docs/`, configuration and `AGENTS.md`. See [Repository boundaries](README.md#repository-boundaries).
 
 ## Skill discovery
 
-- The directory name must match the frontmatter `name` (`project-docs`). Two same-name bundles under one skill root collide; rank or scan order decides which one wins.
+- The directory name must match the frontmatter `name` (`buildhelper`). Two same-name bundles under one skill root collide; rank or scan order decides which one wins.

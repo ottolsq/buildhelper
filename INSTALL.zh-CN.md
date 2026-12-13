@@ -18,20 +18,20 @@
 默认装到跨工具约定的位置，DSH 直接识别，多数工具也能链过去：
 
 ```bash
-git clone https://github.com/ottolsq/buildhelper.git .agents/skills/project-docs
+git clone https://github.com/ottolsq/buildhelper.git .agents/skills/buildhelper
 ```
 
 只认自己目录的工具，把它链过去即可（Windows 需要开发者模式或管理员权限）：
 
 ```bash
-ln -s ../../.agents/skills/project-docs .claude/skills/project-docs
+ln -s ../../.agents/skills/buildhelper .claude/skills/buildhelper
 ```
 
 ## 二、不支持 skill 的 agent
 
 不用改目录结构，两种办法：
 
-1. 在项目根的 `AGENTS.md` 或规则文件里加一行指针，让 agent 自己去读：文档流程见 `.agents/skills/project-docs/SKILL.md`。
+1. 在项目根的 `AGENTS.md` 或规则文件里加一行指针，让 agent 自己去读：文档流程见 `.agents/skills/buildhelper/SKILL.md`。
 2. 直接把 `SKILL.md` 的内容贴进对话。
 
 ## 三、没有 agent
@@ -45,7 +45,7 @@ ln -s ../../.agents/skills/project-docs .claude/skills/project-docs
 ## 更新与锁版本
 
 ```bash
-git -C <项目>/.agents/skills/project-docs pull   # 更新到最新
+git -C <项目>/.agents/skills/buildhelper pull   # 更新到最新
 git clone --branch <tag> https://github.com/ottolsq/buildhelper.git ...             # 锁版本（打了 tag 之后才有意义）
 ```
 
@@ -54,11 +54,11 @@ git clone --branch <tag> https://github.com/ottolsq/buildhelper.git ...         
 若按上面的克隆命令安装且仅供本机使用，在目标项目根目录的 `.gitignore` 里加下面这一行。若选了其他安装位置，按实际目录调整。
 
 ```gitignore
-/.agents/skills/project-docs/
+/.agents/skills/buildhelper/
 ```
 
 装在用户目录时，项目的忽略规则无需调整。团队要通过 Git 共享安装并固定版本时，可使用子模块。目标项目沿用自己对 `docs/`、配置文件和 `AGENTS.md` 的约定，详见 [README 的仓库边界](README.zh-CN.md#仓库边界)。
 
 ## 技能识别
 
-- 目录名必须与 frontmatter 的 `name` 一致（`project-docs`）。同一 skill 根下两个同名目录会撞名，靠 rank 或扫描顺序决定谁生效。
+- 目录名必须与 frontmatter 的 `name` 一致（`buildhelper`）。同一 skill 根下两个同名目录会撞名，靠 rank 或扫描顺序决定谁生效。

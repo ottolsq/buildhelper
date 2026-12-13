@@ -65,4 +65,4 @@ jobs:
 
       - name: frontmatter is valid
         run: |
-          python -c "import pathlib, sys; t = pathlib.Path('SKILL.md').read_text(encoding='utf-8'); fm = t.split('---')[1]; ok = 'name: project-docs' in fm and 'description:' in fm; print('frontmatter ok' if ok else 'frontmatter broken'); sys.exit(0 if ok else 1)"
+          python -c "import pathlib, sys; t = pathlib.Path('SKILL.md').read_text(encoding='utf-8'); fm = t.split('---')[1]; ok = 'name: buildhelper' in fm and 'description:' in fm; print('frontmatter ok' if ok else 'frontmatter broken'); sys.exit(0 if ok else 1)"
