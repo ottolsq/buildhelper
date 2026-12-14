@@ -164,6 +164,19 @@ KNOWN_SKILL = {"maxSkillBytes", "descriptionMaxChars"}
 KNOWN_LENGTH = {"level", "tolerance", "countBlankLines"}
 
 
+def _config_float(text):
+    """Parse a config float exactly when possible.
+
+    ``Decimal`` keeps the digits the file wrote, but it rejects exponents beyond
+    its limits.  Such a value becomes ``inf``/``nan`` instead, so ``length``
+    validation reports it against its own key and ignored metadata stays ignored.
+    """
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return float(text)
+
+
 def layer_configs(config_path, seen=None):
     """Return every raw config layer, base first, without merging.
 
@@ -176,7 +189,7 @@ def layer_configs(config_path, seen=None):
         raise ConfigError("config extends loop at {0}".format(path))
     seen.add(path)
     try:
-        settings = json.loads(read_text(path), parse_float=Decimal)
+        settings = json.loads(read_text(path), parse_float=_config_float)
     except (json.JSONDecodeError, ValueError) as exc:
         raise ConfigError("invalid JSON in {0}: {1}".format(path, exc))
     if not isinstance(settings, dict):

@@ -886,6 +886,31 @@ class LengthAdvisoryTests(unittest.TestCase):
         self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
         self.assertIn("--strict needs a length policy", refused.stderr)
 
+    def test_absurd_exponents_stay_out_of_unrelated_keys(self):
+        # Decimal rejects this exponent; metadata must stay ignored instead of
+        # turning into "unexpected failure".
+        metadata = self.root / "meta.json"
+        metadata.write_text(
+            '{"_meta": 1e999999999999999999999,'
+            ' "stages": {"founding": ["README.md"]},'
+            ' "files": {"README.md": {"sections": ["# "]}}}',
+            encoding="utf-8")
+        ignored = self.check(config=metadata)
+        self.assertEqual(ignored.returncode, 0, ignored.stdout + ignored.stderr)
+
+        # The same exponent in length.tolerance must name the key.
+        tolerance = self.root / "tol.json"
+        tolerance.write_text(
+            '{"stages": {"founding": ["README.md"]},'
+            ' "files": {"README.md": {"sections": ["# "], "maxLines": 10}},'
+            ' "length": {"level": "warn", "tolerance": 1e999999999999999999999,'
+            ' "countBlankLines": false}}',
+            encoding="utf-8")
+        bad = self.check(config=tolerance)
+        self.assertEqual(bad.returncode, 2, bad.stdout + bad.stderr)
+        self.assertIn("length.tolerance must be a non-negative finite number", bad.stderr)
+        self.assertNotIn("unexpected failure", bad.stderr)
+
     def test_shortcut_threshold_is_exact_at_one_over_limit(self):
         # 1/6 rounded up by Decimal would be 0.1666...7; this tolerance is
         # slightly above the exact 1/6, so 7 lines are inside the band.
@@ -906,13 +931,15 @@ class LengthAdvisoryTests(unittest.TestCase):
         self.assertIn("FAIL  length 8/6 non-blank lines in README.md", outside.stdout)
 
     def test_tiny_tolerance_does_not_expand_the_denominator(self):
-        # 1e-1000000 would make Fraction build a 10^1000000 denominator; the
-        # 1/maxLines shortcut must decide without constructing it.
-        config = self.write_config({
-            "stages": {"founding": ["README.md"]},
-            "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
-            "length": {"level": "fail", "tolerance": 1e-1000000, "countBlankLines": False},
-        })
+        # Written as raw JSON: json.dumps would round 1e-1000000 to 0.0 and the
+        # shortcut would never be exercised.
+        config = self.root / "tiny.json"
+        config.write_text(
+            '{"stages": {"founding": ["README.md"]},'
+            ' "files": {"README.md": {"sections": ["# "], "maxLines": 10}},'
+            ' "length": {"level": "fail", "tolerance": 1e-1000000,'
+            ' "countBlankLines": false}}',
+            encoding="utf-8")
         self.readme(9)  # exactly 10 non-blank lines
         at_limit = self.check(config=config)
         self.assertEqual(at_limit.returncode, 0, at_limit.stdout + at_limit.stderr)
