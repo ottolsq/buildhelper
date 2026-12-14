@@ -24,6 +24,7 @@ import json
 import math
 import os
 import re
+from decimal import Decimal, InvalidOperation, localcontext
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -66,6 +67,7 @@ class Report:
         self.failures = 0
         self.warnings = 0
         self.skips = 0
+        self.length_policy_noted = False
 
     def fail(self, message):
         print("FAIL  " + message)
@@ -161,6 +163,19 @@ KNOWN_SKILL = {"maxSkillBytes", "descriptionMaxChars"}
 KNOWN_LENGTH = {"level", "tolerance", "countBlankLines"}
 
 
+def _config_float(text):
+    """Parse a config float exactly when possible.
+
+    ``Decimal`` keeps the digits the file wrote, but it rejects exponents beyond
+    its limits.  Such a value becomes ``inf``/``nan`` instead, so ``length``
+    validation reports it against its own key and ignored metadata stays ignored.
+    """
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return float(text)
+
+
 def layer_configs(config_path, seen=None):
     """Return every raw config layer, base first, without merging.
 
@@ -173,7 +188,7 @@ def layer_configs(config_path, seen=None):
         raise ConfigError("config extends loop at {0}".format(path))
     seen.add(path)
     try:
-        settings = json.loads(read_text(path))
+        settings = json.loads(read_text(path), parse_float=_config_float)
     except (json.JSONDecodeError, ValueError) as exc:
         raise ConfigError("invalid JSON in {0}: {1}".format(path, exc))
     if not isinstance(settings, dict):
@@ -233,7 +248,7 @@ def _is_non_negative_int_or_none(value):
 
 
 def _is_non_negative_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool) and value >= 0
 
 
 def _is_finite_non_negative_number(value):
@@ -752,17 +767,13 @@ def resolve_length_policy(settings):
     return {key: raw[key] for key in LENGTH_KEYS}
 
 
-def uses_length_budget(settings, files):
-    """Whether any active rule carries a ``maxLines`` and therefore needs a policy."""
-    for rule in files.values():
-        if isinstance(rule, dict) and rule.get("maxLines") is not None and rule.get("maxLines") > 0:
-            return True
-    collections = settings.get("collections") or {}
-    if isinstance(collections, dict):
-        for rule in collections.values():
-            if isinstance(rule, dict) and rule.get("maxLines") is not None and rule.get("maxLines") > 0:
-                return True
-    return False
+def _check_budget_value(limit, where):
+    """An active rule must state a real budget; ``_``-prefixed rules skip config
+    validation, so the same guard has to run where the rule is applied."""
+    if limit is None:
+        return
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+        raise ConfigError("{0}.maxLines must be a non-negative integer or null".format(where))
 
 
 def counted_lines(text, count_blank):
@@ -781,9 +792,20 @@ def report_length(report, name, text, limit, rule, strict):
     and what it says is where the content should go instead of what to cut.
     Returns True when it reported a failure or a warning.
     """
-    if rule is None:
-        return False
     if not isinstance(limit, int) or limit <= 0:
+        return False
+    if rule is None:
+        # A rule with a budget but no policy: do not invent a default.  Raise
+        # only when a real document reaches this point, so metadata keys and
+        # rules outside the current scope never demand a policy.
+        if strict:
+            raise ConfigError(
+                "--strict needs a length policy: add a \"length\" section with level, "
+                "tolerance and countBlankLines")
+        if not report.length_policy_noted:
+            report.skip("length", "unverified",
+                        "config sets maxLines without a length section; over-length checks did not run")
+            report.length_policy_noted = True
         return False
     count_blank = bool(rule.get("countBlankLines"))
     lines = counted_lines(text, count_blank)
@@ -793,11 +815,27 @@ def report_length(report, name, text, limit, rule, strict):
             report.fail("length {0}/{1} {2} in {3} (--strict)".format(lines, limit, kind, name))
             return True
         return False
-    # The band is inclusive, and float arithmetic makes 100 * 1.15 come out as
-    # 114.99999999999999: without the epsilon a file sitting exactly on 115
-    # lines would warn.  Compare as floats rather than int() so a huge but
-    # finite tolerance cannot raise OverflowError.
-    if lines <= limit * (1 + rule.get("tolerance", 0)) + 1e-9:
+    # The band is inclusive.  Float arithmetic makes 100 * 1.15 come out as
+    # 114.99999999999999, so a file sitting exactly on 115 lines would warn;
+    # Decimal(str(...)) gives the decimal value the config wrote without
+    # widening the band (an epsilon would accept 115 for 0.149999999995 too).
+    tolerance = rule.get("tolerance", 0)
+    try:
+        tol = tolerance if isinstance(tolerance, Decimal) else Decimal(str(tolerance))
+    except (InvalidOperation, ValueError):
+        tol = Decimal(0)
+    # A document at or under the limit is always inside the band, so return
+    # before any expensive comparison.  Past it, compare the excess against
+    # limit * tolerance at the operands' own precision: exact for a long
+    # fractional tail, and cheap for an extreme exponent like 1e-1000000.
+    if lines <= limit:
+        return False
+    excess = lines - limit
+    digits = len(tol.as_tuple().digits) + len(str(limit)) + 2
+    with localcontext() as context:
+        context.prec = digits
+        inside = Decimal(excess) <= Decimal(limit) * tol
+    if inside:
         return False
     message = "length {0}/{1} {2} in {3} (+{4}; advisory, split or relocate instead of cutting description)".format(
         lines, limit, kind, name, lines - limit)
@@ -825,6 +863,7 @@ def check_required(root, files, names, settings, report, in_scope, index, strict
                 print("note  {0} is missing; existing {1} may already cover it (reuse it via -config instead of creating a second document)".format(
                     name, ", ".join(found)))
             continue
+        _check_budget_value(rule.get("maxLines"), "files." + name)
         text = content_text(root, name, index)
         sections = rule.get("sections") or []
         headings = markdown_headings(text) if sections else set()
@@ -1444,6 +1483,7 @@ def check_collections(root, settings, report, in_scope, staged_index, strict=Fal
                 continue
             if staged_index is not None and name not in staged_index:
                 continue
+            _check_budget_value(limit, "collections." + pattern)
             text = content_text(root, name, staged_index)
             headings = markdown_headings(text)
             missing = [section for section in sections if not section_ok(section, headings)]
@@ -1560,17 +1600,9 @@ def run(args):
         if present:
             all_names.append(name)
 
-    # One policy, one place.  When a rule asks for a line budget but the config
-    # never says how to read it, do not invent a default: skip loudly in normal
-    # mode and refuse to pass under --strict (a skip must not become a pass).
+    # One policy, one place: resolved once, then enforced where a rule actually
+    # runs (see ``report_length``), so scope and metadata never invent a gate.
     length = resolve_length_policy(settings)
-    if length is None and uses_length_budget(settings, files):
-        if args.strict:
-            raise ConfigError(
-                "--strict needs a length policy: add a \"length\" section with level, "
-                "tolerance and countBlankLines")
-        report.skip("length", "unverified",
-                    "config sets maxLines without a length section; over-length checks did not run")
 
     inventory_index = index
     if args.inventory and inventory_index is None:

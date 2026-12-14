@@ -4,19 +4,19 @@
 
 ## 命令
 
-```powershell
+```bash
 # 校验文档骨架。退出码 0 通过 / 1 有 FAIL / 2 用法或配置错误
-python scripts\check_docs.py -root . -stage founding
+python3 scripts/check_docs.py -root . -stage founding
 # 阶段累计：milestone 加 docs/plan.md，release 加 CHANGELOG.md
 # 发布物 / 提交内容 / 存量项目长度放宽
-python scripts\check_docs.py -root . -stage release --published
-python scripts\check_docs.py -root . --staged
-python scripts\check_docs.py -root . -config references\checks-stock.json
+python3 scripts/check_docs.py -root . -stage release --published
+python3 scripts/check_docs.py -root . --staged
+python3 scripts/check_docs.py -root . -config references/checks-stock.json
 # 只读盘点：每份文档的角色与 keep/merge/archive 建议，不改文件
-python scripts\check_docs.py -root . -stage release --inventory
+python3 scripts/check_docs.py -root . -stage release --inventory
 # 反例：空目录 founding 应 exit 1；release 缺 CHANGELOG 应 exit 1；未知阶段应 exit 2；--published 与 --staged 同给应 exit 2
 # 运行校验器单元测试（需要 Python 和 Git）
-python scripts\test_check_docs.py
+python3 scripts/test_check_docs.py
 ```
 
 ## 禁止事项
@@ -34,14 +34,21 @@ python scripts\test_check_docs.py
 ## 仓库结构与运行要求
 
 - 仓库根即 skill 根（ADR-004）。入口为 `SKILL.md`，模板和规则在 `references/`，校验器和测试在 `scripts/`。
-- 校验器使用 Python 3.8+ 标准库。索引模式需要 Git。PowerShell 读取中文文档时显式指定 UTF-8。
+- 校验器使用 Python 3.8+ 标准库，索引模式需要 Git。文档按 UTF-8 → GB18030 依次尝试解码，UTF-8 BOM 与 CRLF 都能处理。
 - 文档写入白名单：`README.md`、`CHANGELOG.md`、`AGENTS.md`、`SKILL.md`、`docs/**`、`references/**`、`scripts/**`。
 - 提交前逐项检查 `git diff --cached`。文档示例使用仓库相对路径或占位符。机器标识、个人目录、工具安装状态和原始日志留在本地（2026-11-26 文档审查）。
+
+## 交付与审查
+
+- 交付流程、闸门与审查门槛见维护者本地的全局流程 `05-多 Agent 协作与提交推送流程.md`（不在本仓库）；验收命令见「完成定义」。
+- 改校验器、`checks.json`、CI 或发布物：必须 `codex review`（基线 + 候选 SHA + 验收条件），自审不算；纯文案可自审并标注。
+- PR 用 `.github/pull_request_template.md`，正文写完存 `temp/pr-body.md` 再 `gh pr create --body-file`。
+- `master` 保护尚未开启（05 待决 #2）：直推是能力不是许可，push 仍是单独的发布动作。
 
 ## 完成定义
 
 - 改 `SKILL.md`、模板、`checks.json` 或 `check_docs.py` 后，必须跑三档 `-stage` 并贴实际输出：正常 `0`、空目录 `1`、坏配置或未知阶段 `2`
-- 改校验器后还要跑 `--published`、`--staged`、`--strict`、`--inventory` 与 `-config references\checks-stock.json`，并核对单元测试结果。受限环境的已知问题和替代验证见本地 `docs/test-records.md`
+- 改校验器后还要跑 `--published`、`--staged`、`--strict`、`--inventory` 与 `-config references/checks-stock.json`，并核对单元测试结果。受限环境的已知问题和替代验证见本地 `docs/test-records.md`
 - 新增检查项时同时给正例（应 0 FAIL）和反例（应非 0）
 - 文档与实现不一致时先改文档
 
@@ -57,8 +64,8 @@ python scripts\test_check_docs.py
 - staged 下任何 `is_file()` 判断都是漏检入口：只要它决定“要不要检查”，删掉工作区文件就能让该检查静默跳过 → 一律改用 `file_exists()`（2026-12-01，复审第 4 轮）
 - 解析 markdown 结构（标题层级、小节边界、表格归属）前先过 `mask_fenced()`：示例代码里写的 `## xxx` 会被当成真标题，把一节提前截断，让后置检查静默放行（2026-12-01，复审第 5 轮）
 - Windows runner 上直接 `print` 子进程输出会因 cp1252 报 `UnicodeEncodeError`（`ok lessons ... 条` 命中）→ CI job 级设 `PYTHONIOENCODING: utf-8`，action 同步升到 node24 版本（2026-12-01，CI run 28）
-- 把长度上限放进每次运行的输出，agent 会把它当目标去删描述 → 长度改 advisory：容差 25%、计数不含空行、文案给拆分出口（2026-12-11，用户反馈，ADR-011）
-- 脚本里留一份策略默认值，等于配置之外还有第二个规则源（复审实测：未继承 `checks.json` 的独立配置仍按脚本默认 25% 容差执行）→ 默认值只留 `checks.json`，缺 `length` 段时普通模式输出 `skip length (unverified)`、`--strict` 报配置错误 exit 2，不能降级成 skip 绕过门禁（2026-12-11，复审 #1 与第 2 轮 #1，ADR-006）
+- 长度上限是事后体检、不是写作预算，策略也只能有一份：脚本不内置默认值、`length` 三键必填；超限文案给拆分出口，缺 `length` 段输出 `skip`、`--strict` exit 2（2026-12-11，用户反馈 + 复审 #1/#2，ADR-011/ADR-006）
+- 本地提交 66 秒后被维护者手动推到 master：master 上的提交默认会被发布 → 审查要在提交前完成；未审查的候选只放分支或标 wip，别留在 master；已发布的提交只能补审查与新提交（2026-12-14，直推事故）
 
 ## 文档指针
 
