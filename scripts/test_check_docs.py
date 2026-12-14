@@ -886,6 +886,25 @@ class LengthAdvisoryTests(unittest.TestCase):
         self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
         self.assertIn("--strict needs a length policy", refused.stderr)
 
+    def test_shortcut_threshold_is_exact_at_one_over_limit(self):
+        # 1/6 rounded up by Decimal would be 0.1666...7; this tolerance is
+        # slightly above the exact 1/6, so 7 lines are inside the band.
+        config = self.root / "sixth.json"
+        config.write_text(
+            '{"stages": {"founding": ["README.md"]},'
+            ' "files": {"README.md": {"sections": ["# "], "maxLines": 6}},'
+            ' "length": {"level": "fail", "tolerance": 0.16666666666666666666666666668,'
+            ' "countBlankLines": false}}',
+            encoding="utf-8")
+        self.readme(6)  # 7 non-blank lines: 6 * (1 + t) is just above 7
+        inside = self.check(config=config)
+        self.assertEqual(inside.returncode, 0, inside.stdout + inside.stderr)
+
+        self.readme(7)  # 8 non-blank lines: past the band
+        outside = self.check(config=config)
+        self.assertEqual(outside.returncode, 1, outside.stdout + outside.stderr)
+        self.assertIn("FAIL  length 8/6 non-blank lines in README.md", outside.stdout)
+
     def test_tiny_tolerance_does_not_expand_the_denominator(self):
         # 1e-1000000 would make Fraction build a 10^1000000 denominator; the
         # 1/maxLines shortcut must decide without constructing it.

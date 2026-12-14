@@ -24,7 +24,7 @@ import json
 import math
 import os
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 import subprocess
 import sys
@@ -764,6 +764,27 @@ def _check_budget_value(limit, where):
         raise ConfigError("{0}.maxLines must be a non-negative integer or null".format(where))
 
 
+def _tolerance_is_below_one_line(tolerance, limit):
+    """True when ``limit * (1 + tolerance)`` cannot reach ``limit + 1``.
+
+    Computed at the exact working precision of the operands, so the shortcut
+    itself never rounds: a tolerance of 1/6 for maxLines 6 must not take the
+    shortcut, while 1e-1000000 must, without building a million-digit integer.
+    """
+    if isinstance(tolerance, bool):
+        tolerance = 0
+    if isinstance(tolerance, int):
+        tol = Decimal(tolerance)
+    elif isinstance(tolerance, Decimal):
+        tol = tolerance
+    else:
+        tol = Decimal(str(tolerance))
+    digits = len(tol.as_tuple().digits) + len(str(limit)) + 2
+    with localcontext() as context:
+        context.prec = digits
+        return tol * Decimal(limit) < 1
+
+
 def counted_lines(text, count_blank):
     lines = text.splitlines()
     if count_blank:
@@ -815,7 +836,7 @@ def report_length(report, name, text, limit, rule, strict):
     # A tolerance below 1/maxLines cannot move an integer cutoff: limit+1 lines
     # still exceed limit*(1+t).  Testing that first stops a tiny exponent from
     # expanding Fraction into an enormous denominator (e.g. 1e-1000000).
-    if tol < Decimal(1) / Decimal(limit):
+    if _tolerance_is_below_one_line(tol, limit):
         inside = lines <= limit
     else:
         try:
