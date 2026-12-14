@@ -8,7 +8,7 @@ buildhelper helps you and your coding agent agree on a project's goals, document
 
 There is no universal path — it depends on your agent. DSH reads `.dsh/skills/` and `.agents/skills/`, Claude Code reads `.claude/skills/`, and with no agent at all the repo still works as a template library.
 
-```powershell
+```bash
 git clone https://github.com/ottolsq/buildhelper.git .agents/skills/buildhelper
 ```
 

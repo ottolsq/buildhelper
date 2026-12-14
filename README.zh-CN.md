@@ -8,7 +8,7 @@ buildhelper 帮你和编码 agent 约定项目目标、文档和工作方式。�
 
 没有通用路径，取决于你的 agent：DSH 认 `.dsh/skills/` 与 `.agents/skills/`，Claude Code 认 `.claude/skills/`，完全没有 agent 也能当模板库用。
 
-```powershell
+```bash
 git clone https://github.com/ottolsq/buildhelper.git .agents/skills/buildhelper
 ```
 

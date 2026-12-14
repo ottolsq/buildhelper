@@ -869,6 +869,138 @@ class LengthAdvisoryTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         self.assertNotIn("WARN  length", result.stdout)
 
+    def test_underscore_file_rule_still_needs_a_policy(self):
+        # A leading underscore is metadata for config keys, but a file such as
+        # _notes.md can still be a required document: its budget must be gated.
+        config = self.write_config({
+            "stages": {"founding": ["_notes.md"]},
+            "files": {"_notes.md": {"sections": ["# "], "maxLines": 5}},
+        })
+        self.write("_notes.md", "# Notes\n" + "line\n" * 9)
+
+        skipped = self.check(config=config)
+        self.assertEqual(skipped.returncode, 0, skipped.stdout + skipped.stderr)
+        self.assertIn("skip  length (unverified)", skipped.stdout)
+
+        refused = self.check("-strict", config=config)
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn("--strict needs a length policy", refused.stderr)
+
+    def test_tiny_tolerance_does_not_expand_the_denominator(self):
+        # 1e-1000000 would make Fraction build a 10^1000000 denominator; the
+        # 1/maxLines shortcut must decide without constructing it.
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
+            "length": {"level": "fail", "tolerance": 1e-1000000, "countBlankLines": False},
+        })
+        self.readme(9)  # exactly 10 non-blank lines
+        at_limit = self.check(config=config)
+        self.assertEqual(at_limit.returncode, 0, at_limit.stdout + at_limit.stderr)
+
+        self.readme(10)  # 11 non-blank lines
+        over = self.check(config=config)
+        self.assertEqual(over.returncode, 1, over.stdout + over.stderr)
+        self.assertIn("FAIL  length 11/10 non-blank lines in README.md", over.stdout)
+
+    def test_out_of_scope_collection_budget_is_not_validated(self):
+        # The pattern itself starts with "_", so config validation treats it as
+        # metadata; the budget is only checked once a match is in scope.
+        self.write(".gitignore", "_*.md\n")
+        self.write("_draft.md", "## Note\n" + "x\n" * 5)
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "]}},
+            "collections": {"_*.md": {"sections": ["## Note"], "maxLines": 3.0}},
+        })
+        local = self.check(config=config)
+        self.assertEqual(local.returncode, 2, local.stdout + local.stderr)
+        self.assertIn("collections._*.md.maxLines must be a non-negative integer or null", local.stderr)
+
+        published = self.check("-published", config=config)
+        self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
+
+    def test_active_underscore_file_rejects_a_bad_budget(self):
+        # Validation skips _-prefixed keys as metadata, but this file is in the
+        # stage list, so its budget must still be a real integer.
+        config = self.write_config({
+            "stages": {"founding": ["_notes.md"]},
+            "files": {"_notes.md": {"sections": ["# "], "maxLines": 3.0}},
+        })
+        self.write("_notes.md", "# Notes\n" + "line\n" * 3)
+        result = self.check(config=config)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("files._notes.md.maxLines must be a non-negative integer or null", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_tolerance_beyond_decimal_context_still_exact(self):
+        # 3 * 1.333...334 is just above 4; the 28-digit Decimal context would
+        # round it to just below 4 and reject a four-line file.
+        config = self.root / "exact.json"
+        config.write_text(
+            '{"stages": {"founding": ["README.md"]},'
+            ' "files": {"README.md": {"sections": ["# "], "maxLines": 3}},'
+            ' "length": {"level": "fail", "tolerance": 0.333333333333333333333333333334,'
+            ' "countBlankLines": false}}',
+            encoding="utf-8")
+        self.readme(3)  # 4 non-blank lines
+        inside = self.check(config=config)
+        self.assertEqual(inside.returncode, 0, inside.stdout + inside.stderr)
+
+        self.readme(4)  # 5 non-blank lines
+        outside = self.check(config=config)
+        self.assertEqual(outside.returncode, 1, outside.stdout + outside.stderr)
+
+    def test_json_tolerance_keeps_the_configured_precision(self):
+        # json.loads would round 0.333333333333333334 to a float; the band for
+        # maxLines 3 is exactly 4.000000000000000002, so 4 lines must pass.
+        config = self.root / "precise.json"
+        config.write_text(
+            '{"stages": {"founding": ["README.md"]},'
+            ' "files": {"README.md": {"sections": ["# "], "maxLines": 3}},'
+            ' "length": {"level": "fail", "tolerance": 0.333333333333333334,'
+            ' "countBlankLines": false}}',
+            encoding="utf-8")
+        self.readme(3)  # 4 non-blank lines: inside the exact band
+        inside = self.check(config=config)
+        self.assertEqual(inside.returncode, 0, inside.stdout + inside.stderr)
+
+        self.readme(4)  # 5 non-blank lines: past it
+        outside = self.check(config=config)
+        self.assertEqual(outside.returncode, 1, outside.stdout + outside.stderr)
+        self.assertIn("FAIL  length 5/3 non-blank lines in README.md", outside.stdout)
+
+    def test_collection_metadata_does_not_require_a_policy(self):
+        # Underscore keys are metadata: config validation ignores them, so the
+        # missing-policy gate must ignore them too (review #1 on 8f596f4).
+        for metadata in ("example placeholder", 20):
+            with self.subTest(metadata=metadata):
+                config = self.write_config({
+                    "stages": {"founding": ["README.md"]},
+                    "files": {"README.md": {"sections": ["# "]}},
+                    "collections": {"_example": {"maxLines": metadata}},
+                })
+                normal = self.check(config=config)
+                self.assertEqual(normal.returncode, 0, normal.stdout + normal.stderr)
+                self.assertNotIn("skip  length", normal.stdout)
+
+                strict = self.check("-strict", config=config)
+                self.assertEqual(strict.returncode, 0, strict.stdout + strict.stderr)
+                self.assertNotIn("needs a length policy", strict.stderr)
+
+    def test_tolerance_band_is_not_widened_by_rounding(self):
+        # 100 * 0.149999999995 is 114.9999999995: 115 lines is over the line,
+        # so an epsilon that accepts it would silently change the policy.
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "], "maxLines": 100}},
+            "length": {"level": "fail", "tolerance": 0.149999999995, "countBlankLines": False},
+        })
+        self.readme(114)  # 115 non-blank lines
+        result = self.check(config=config)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL  length 115/100 non-blank lines in README.md", result.stdout)
+
     def test_unrepresentable_tolerance_is_a_config_error(self):
         config = self.write_config({
             "stages": {"founding": ["README.md"]},
