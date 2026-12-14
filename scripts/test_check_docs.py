@@ -706,6 +706,7 @@ class LengthAdvisoryTests(unittest.TestCase):
         self.config = self.write_config({
             "stages": {"founding": ["README.md"]},
             "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
+            "length": {"level": "warn", "tolerance": 0.25, "countBlankLines": False},
         })
         self.write("README.md", "# Project\n")
 
@@ -750,7 +751,7 @@ class LengthAdvisoryTests(unittest.TestCase):
         config = self.write_config({
             "stages": {"founding": ["README.md"]},
             "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
-            "length": {"countBlankLines": True},
+            "length": {"level": "warn", "tolerance": 0.25, "countBlankLines": True},
         })
         counted = self.check(config=config)
         self.assertIn("WARN  length 35/10 lines in README.md", counted.stdout)
@@ -773,6 +774,7 @@ class LengthAdvisoryTests(unittest.TestCase):
                 "level": "warn", "touchedLevel": "fail",
                 "sections": ["## Context"], "maxLines": 10,
             }},
+            "length": {"level": "warn", "tolerance": 0.25, "countBlankLines": False},
         })
         adr = self.write("docs/adr/001-topic.md", "## Context\n" + "y\n" * 9)
         for args in (["git", "init"], ["git", "add", "-A"],
@@ -798,18 +800,85 @@ class LengthAdvisoryTests(unittest.TestCase):
         result = self.check(config=bad)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("error:", result.stderr)
-        self.assertIn("length.tolerance must be a non-negative number", result.stderr)
+        self.assertIn("length.tolerance must be a non-negative finite number", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
         typo = self.write_config(dict({
             "stages": {"founding": ["README.md"]},
             "files": {"README.md": {"sections": ["# "]}},
-            "length": {"tolerence": 0.1},
+            "length": {"level": "warn", "tolerance": 0.25, "countBlankLines": False, "tolerence": 0.1},
         }), name="typo.json")
         warned = self.check(config=typo)
         self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
         self.assertIn("unknown config key: length.tolerence", warned.stdout)
         self.assertIn("did you mean tolerance?", warned.stdout)
+
+
+    def test_missing_length_policy_is_a_skip_not_a_pass(self):
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
+        })
+        self.readme(30)  # 31 non-blank lines, far past any band
+        skipped = self.check(config=config)
+        self.assertEqual(skipped.returncode, 0, skipped.stdout + skipped.stderr)
+        self.assertIn("skip  length (unverified)", skipped.stdout)
+        self.assertNotIn("length 31/10", skipped.stdout)
+
+        refused = self.check("-strict", config=config)
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn("--strict needs a length policy", refused.stderr)
+        self.assertNotIn("Traceback", refused.stderr)
+
+    def test_length_policy_must_state_all_three_keys(self):
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
+            "length": {"tolerance": 0.1},
+        })
+        result = self.check(config=config)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("length must define level, tolerance and countBlankLines", result.stderr)
+        self.assertIn("missing: level, countBlankLines", result.stderr)
+
+    def test_tolerance_band_is_inclusive(self):
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "], "maxLines": 100}},
+            "length": {"level": "warn", "tolerance": 0.15, "countBlankLines": False},
+        })
+        self.readme(114)  # exactly 115 non-blank lines sits on the edge
+        edge = self.check(config=config)
+        self.assertEqual(edge.returncode, 0, edge.stdout + edge.stderr)
+        self.assertNotIn("length", edge.stdout)
+
+        self.readme(115)  # one line further
+        over = self.check(config=config)
+        self.assertEqual(over.returncode, 0, over.stdout + over.stderr)
+        self.assertIn("WARN  length 116/100 non-blank lines in README.md", over.stdout)
+
+    def test_huge_tolerance_is_accepted_without_crashing(self):
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
+            "length": {"level": "warn", "tolerance": 1e308, "countBlankLines": False},
+        })
+        self.readme(30)
+        result = self.check(config=config)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("WARN  length", result.stdout)
+
+    def test_unrepresentable_tolerance_is_a_config_error(self):
+        config = self.write_config({
+            "stages": {"founding": ["README.md"]},
+            "files": {"README.md": {"sections": ["# "], "maxLines": 10}},
+            "length": {"level": "warn", "tolerance": 10 ** 400, "countBlankLines": False},
+        })
+        result = self.check(config=config)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("length.tolerance must be a non-negative finite number", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 class ConfigExtendsTests(unittest.TestCase):
@@ -819,6 +888,7 @@ class ConfigExtendsTests(unittest.TestCase):
             (root / "base.json").write_text(json.dumps({
                 "stages": {"founding": ["README.md"]},
                 "files": {"README.md": {"sections": ["# "], "maxLines": 5}},
+                "length": {"level": "warn", "tolerance": 0.25, "countBlankLines": False},
             }), encoding="utf-8")
             child = root / "child.json"
             child.write_text(json.dumps({"extends": "base.json", "files": {"README.md": {"maxLines": 50}}}), encoding="utf-8")
@@ -969,6 +1039,7 @@ class ConfigDiagnosticsTests(unittest.TestCase):
             "alternatives": {"CUSTOM.md": ["LEGACY.md"]},
             "scopes": {"custom": {"match": ["*_custom.md"], "allow": ["docs/custom"]}},
             "collections": {"notes/*.md": {"level": "warn", "touchedLevel": "fail", "sections": ["## Note"], "maxLines": 10}},
+            "length": {"level": "warn", "tolerance": 0.25, "countBlankLines": False},
             "budgets": {"notes": 3},
             "secrets": {"enabled": False, "rules": [{"name": "x", "pattern": "y", "valueGroup": 1}], "allow": "(?:x)"},
             "lifecycle": {"drift": "off", "next": "off"},

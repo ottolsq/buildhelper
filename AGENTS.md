@@ -58,6 +58,7 @@ python scripts\test_check_docs.py
 - 解析 markdown 结构（标题层级、小节边界、表格归属）前先过 `mask_fenced()`：示例代码里写的 `## xxx` 会被当成真标题，把一节提前截断，让后置检查静默放行（2026-12-01，复审第 5 轮）
 - Windows runner 上直接 `print` 子进程输出会因 cp1252 报 `UnicodeEncodeError`（`ok lessons ... 条` 命中）→ CI job 级设 `PYTHONIOENCODING: utf-8`，action 同步升到 node24 版本（2026-12-01，CI run 28）
 - 把长度上限放进每次运行的输出，agent 会把它当目标去删描述 → 长度改 advisory：容差 25%、计数不含空行、文案给拆分出口（2026-12-11，用户反馈，ADR-011）
+- 脚本里留一份策略默认值，等于配置之外还有第二个规则源（复审实测：未继承 `checks.json` 的独立配置仍按脚本默认 25% 容差执行）→ 默认值只留 `checks.json`，缺 `length` 段时普通模式输出 `skip length (unverified)`、`--strict` 报配置错误 exit 2，不能降级成 skip 绕过门禁（2026-12-11，复审 #1 与第 2 轮 #1，ADR-006）
 
 ## 文档指针
 

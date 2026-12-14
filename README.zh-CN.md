@@ -32,7 +32,7 @@ scripts/                    校验器 check_docs.py 及其单元测试（Python 
 
 - 新克隆后校验发布文件：`python scripts/check_docs.py -root . -stage release --published`
 - 校验含 `docs/` 的本地文档集：`python scripts/check_docs.py -root . -stage founding`
-- 校验这次提交真正包含的文档：加 `--staged`；占位符、疑似凭据与配置未知键直接判失败：加 `--strict`
+- 校验这次提交真正包含的文档：加 `--staged`；占位符、疑似凭据、配置未知键与超长文档直接判失败：加 `--strict`
 - 检查没跑时会打印 `skip` 并标类别（`expected-exclusion` / `unverified` / `unavailable`），后两类不算通过
 - 存量项目：`-config <skill>/references/checks-stock.json` 直接使用，不要复制（`extends` 按配置文件所在目录解析）；项目自己的规则另写配置 `extends` 它
 - 一份文档只有一个家：`--inventory` 列出每份文档的角色与 keep/merge/archive 建议；归属规则与 `docs/` 预算在 `references/checks.json`

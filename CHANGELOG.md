@@ -8,6 +8,10 @@
 - 长度检查改为 advisory：默认只数非空行，超过 `maxLines` 25% 才输出一条 WARN，退出码不变；`--strict` 下超过上限即 FAIL。新增顶层配置 `length`（`level` / `tolerance` / `countBlankLines`）。
 - `collections` 的长度不再跟随 `touchedLevel`：改动过的 ADR、阶段记录、复盘超长只会 WARN，结构不合规仍 FAIL（ADR-011）。
 - 修复文档自相矛盾：`SKILL.md` 曾同时声明「超限 WARN 不阻断」和「改动文件超限 FAIL」，现统一为上面的口径，并在 WARN 文案里给出拆分/迁移出口。
+- 长度规则单一来源（复审 #1）：脚本不再内置 `level` / `tolerance` / `countBlankLines` 默认值，`length` 段三键必填；配置设了 `maxLines` 却没有 `length` 时输出 `skip length (unverified)`，不再套用隐藏默认值（ADR-006）。
+- 修复容差边界（复审 #2）：上限 `100`、容差 `0.15` 时正好 `115` 行不再误报 WARN；`1e308` 这类超大容差不再抛 `OverflowError`，非有限容差（含超出浮点范围的整数）按配置错误退出 `2` 并指出键路径。
+- 同步 `--strict` 说明（复审 #3）：中英文 README 与 `--help` 均列出「未知配置键、超长文档」两类失败。
+- 回补严格长度门禁（复审第 2 轮 #1）：配置设了 `maxLines` 却缺 `length` 段时，普通模式仍输出 `skip length (unverified)`，`--strict` 则报 `--strict needs a length policy` 并 `exit 2`，不再让旧配置的严格校验从失败变成功。
 
 ## 0.4.1 — 2026-12-06
 
